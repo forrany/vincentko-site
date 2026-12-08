@@ -237,7 +237,7 @@ describe('built site artifacts (dist/)', () => {
       }
       expect(home.querySelectorAll('.works-grid .work-card[data-kind="open-source"]')).toHaveLength(3);
       expect(home.querySelector('.home-musings-box astro-island')?.getAttribute('client')).toBe('idle');
-      expect(home.querySelector('.hero-eyebrow')?.textContent).toBe('闻｜言');
+      expect(home.querySelector('.hero-eyebrow')).toBeNull();
       expect(home.querySelector('.hero-bio')?.textContent.trim()).toBe(
         '独立做 Chrome 扩展 Weaver，帮团队把桌面 AI Agent 做到落地，也维护和参与几个开源项目。这里放我的作品、工程长文与日常随想。',
       );

@@ -20,7 +20,6 @@ const { github, x } = SITE.social;
 
 <BaseLayout title={SITE.name} description={SITE.description}>
   <section class="hero container-shell" aria-labelledby="hero-title">
-    <p class="hero-eyebrow">{SITE.name}</p>
     <h1 id="hero-title" class="hero-title">{SITE.author}</h1>
     <p class="hero-role">前端与大数据 / AI-Ops 工程师 · 独立开发者 · FDE 实践者</p>
     <p class="hero-bio">
@@ -145,13 +144,6 @@ const { github, x } = SITE.social;
   .hero {
     padding-top: clamp(2.25rem, 6vw, 4rem);
     padding-bottom: clamp(2.25rem, 5vw, 3.25rem);
-  }
-
-  .hero-eyebrow {
-    margin-bottom: 0.75rem;
-    color: var(--ink-3);
-    font-size: 0.875rem;
-    letter-spacing: 0.08em;
   }
 
   .hero-title {
