@@ -198,6 +198,24 @@
   font-size: 1.125em;
 }
 
+.musing-body :is(h3, h4) {
+  font-size: 1.0625em;
+}
+
+.musing-body > * + :is(h1, h2, h3, h4, h5, h6, hr),
+.musing-body > hr + * {
+  margin-top: 1em;
+}
+
+.musing-body > :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol) {
+  margin-top: 0.375em;
+}
+
+.musing-body hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
 .musing-body a {
   color: var(--accent);
   text-decoration: underline;

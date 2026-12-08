@@ -10,6 +10,13 @@
 const ALLOWED: Record<string, readonly string[]> = {
   P: [],
   BR: [],
+  H1: [],
+  H2: [],
+  H3: [],
+  H4: [],
+  H5: [],
+  H6: [],
+  HR: [],
   STRONG: [],
   EM: [],
   DEL: [],
@@ -23,7 +30,7 @@ const ALLOWED: Record<string, readonly string[]> = {
 };
 
 /** Harmless wrappers whose text is kept when the element itself is not allowed. */
-const UNWRAP = new Set(['SPAN', 'DIV', 'SECTION', 'B', 'I', 'U', 'S', 'SMALL', 'SUB', 'SUP', 'MARK', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const UNWRAP = new Set(['SPAN', 'DIV', 'SECTION', 'B', 'I', 'U', 'S', 'SMALL', 'SUB', 'SUP', 'MARK']);
 
 const SAFE_HREF = /^(?:https?:|mailto:)/i;
 
