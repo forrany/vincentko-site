@@ -188,6 +188,16 @@
   margin-top: 0.7em;
 }
 
+.musing-body :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--ink-1);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.musing-body :is(h1, h2) {
+  font-size: 1.125em;
+}
+
 .musing-body a {
   color: var(--accent);
   text-decoration: underline;

@@ -37,7 +37,10 @@ const markdown = unified()
   // Never parse raw upstream HTML, even if it appears inside a Markdown paragraph.
   .use(remarkRehype)
   .use(rehypeSanitize, {
-    tagNames: ['p', 'strong', 'em', 'code', 'pre', 'a', 'ul', 'ol', 'li', 'blockquote', 'br', 'del'],
+    tagNames: [
+      'p', 'strong', 'em', 'code', 'pre', 'a', 'ul', 'ol', 'li', 'blockquote', 'br', 'del',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+    ],
     attributes: { a: ['href', 'title'], ol: ['start'] },
     protocols: { href: ['http', 'https', 'mailto'] },
     required: { a: { rel: ['noopener', 'noreferrer'] } },
@@ -203,8 +206,12 @@ export async function fetchMusingsWithCache({
         },
         body: JSON.stringify({ page, size, searchText: '' }),
         signal: controller.signal,
-        redirect: 'error',
+        // Older Workers reject 'error' before sending the request. Never follow a redirect.
+        redirect: 'manual',
       });
+      if ((response.status >= 300 && response.status < 400) || response.type === 'opaqueredirect') {
+        throw new Error('Blinko request redirected');
+      }
       if (!response.ok) throw new Error('Blinko request failed');
       const notes = noteArray(await response.json());
       if (!notes) throw new Error('Invalid Blinko response');

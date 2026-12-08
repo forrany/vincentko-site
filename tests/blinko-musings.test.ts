@@ -15,7 +15,7 @@ const raw = {
     { type: 'image/png', path: 'javascript:void(0)' },
     { type: 'application/pdf', path: '/secret.pdf' },
   ],
-  account: { password: 'secret' }, password: 'secret', sharePassword: '', isArchived: false,
+  account: { password: 'secret' }, password: 'secret', sharePassword: '', isShare: true, isArchived: false,
 };
 const item = {
   id: '42', content: raw.content, contentHtml: '<p><strong>Hello</strong> #blinko</p>',
@@ -52,6 +52,7 @@ describe('musings cache', () => {
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe(baseUrl + '/api/v1/note/public-list');
     expect(init?.method).toBe('POST');
+    expect(init?.redirect).toBe('manual');
     expect(JSON.parse(String(init?.body))).toEqual({ page: 1, size: 20, searchText: '' });
     expect(new Headers(init?.headers).get('Authorization')).toBe(token ? 'Bearer test-token' : null);
     expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
@@ -71,6 +72,33 @@ describe('musings cache', () => {
     const kv = mockKV(snapshot);
     expect(await fetchMusingsWithCache({ ...params, kv, fetcher }))
       .toEqual({ ...snapshot, page: 1, size: 20, stale: true, status: 'fallback' });
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it.each([300, 302, 307, 399])('does not follow or cache an HTTP %i response', async (status) => {
+    const kv = mockKV(snapshot);
+    const response = Response.json([raw], { status, headers: { Location: 'https://other.example/notes' } });
+    const readBody = vi.spyOn(response, 'json');
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+
+    expect(await fetchMusingsWithCache({ ...params, kv, fetcher }))
+      .toEqual({ ...snapshot, page: 1, size: 20, stale: true, status: 'fallback' });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    expect(readBody).not.toHaveBeenCalled();
+    expect(kv.put).not.toHaveBeenCalled();
+  });
+
+  it('rejects an opaque redirect without reading its body or caching it', async () => {
+    const kv = mockKV();
+    const response = Response.error();
+    vi.spyOn(response, 'type', 'get').mockReturnValue('opaqueredirect');
+    const readBody = vi.spyOn(response, 'json');
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+
+    expect(await fetchMusingsWithCache({ ...params, kv, fetcher }))
+      .toEqual({ items: [], fetchedAt: null, page: 1, size: 20, hasMore: false, stale: true, status: 'fallback' });
+    expect(readBody).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
   });
 
@@ -141,6 +169,15 @@ it('allowlists output fields and ignores explicitly unshared, protected or recyc
   expect(normalizeBlinkoNotes([
     raw, { ...raw, isShare: false }, { ...raw, sharePassword: 'secret' }, { ...raw, isRecycle: true }, null, {},
   ], baseUrl)).toEqual([item]);
+});
+
+it('keeps section headings separate from the body of shared Blinko notes', () => {
+  const content = '# Reading notes\n\nIntro.\n\n## Next chapter\n\n*Summary*.\n\n---';
+  expect(normalizeBlinkoNotes({ data: [{ ...raw, content }] }, baseUrl)).toEqual([{
+    ...item,
+    content,
+    contentHtml: '<h1>Reading notes</h1>\n<p>Intro.</p>\n<h2>Next chapter</h2>\n<p><em>Summary</em>.</p>\n<hr>',
+  }]);
 });
 
 it('drops raw HTML and unsafe links while preserving Markdown and hashtags', () => {
