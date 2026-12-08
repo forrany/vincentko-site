@@ -18,7 +18,8 @@ const raw = {
   account: { password: 'secret' }, password: 'secret', sharePassword: '', isShare: true, isArchived: false,
 };
 const item = {
-  id: '42', content: raw.content, contentHtml: '<p><strong>Hello</strong> #blinko</p>',
+  id: '42', content: raw.content,
+  contentHtml: '<p><strong>Hello</strong> <span class="musing-inline-tag" data-tag="blinko">#blinko</span></p>',
   createdAt: fetchedAt, updatedAt: fetchedAt, tags: ['blinko'], images: [publicImage],
 };
 const snapshot = { items: [item], fetchedAt, hasMore: false };
@@ -38,10 +39,46 @@ describe('musings cache', () => {
   it('uses a snapshot strictly younger than five minutes without calling Blinko', async () => {
     const fetcher = vi.fn<typeof fetch>();
     const kv = mockKV(snapshot);
-    expect(await fetchMusingsWithCache({ ...params, now: () => now() - 1, kv, fetcher }))
+    const waitUntil = vi.fn();
+    expect(await fetchMusingsWithCache({ ...params, now: () => now() - 1, kv, fetcher, waitUntil }))
       .toEqual({ ...snapshot, page: 1, size: 20, stale: false, status: 'cached' });
     expect(fetcher).not.toHaveBeenCalled();
     expect(kv.put).not.toHaveBeenCalled();
+    expect(waitUntil).not.toHaveBeenCalled();
+  });
+
+  it('returns an aged snapshot without waiting for Blinko, then refreshes the same KV key', async () => {
+    const kv = mockKV(snapshot);
+    const upstream = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(upstream.promise);
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+
+    expect(await fetchMusingsWithCache({ ...params, kv, fetcher, waitUntil }))
+      .toEqual({ ...snapshot, page: 1, size: 20, stale: false, status: 'cached' });
+    expect(waitUntil).toHaveBeenCalledOnce();
+    expect(kv.put).not.toHaveBeenCalled();
+
+    upstream.resolve(Response.json([{ ...raw, id: 43 }]));
+    await expect(waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
+    expect(await kv.get('musings:v3:1:20')).toMatchObject({
+      items: [{ id: '43' }], fetchedAt: new Date(now()).toISOString(),
+    });
+  });
+
+  it.each(['upstream', 'KV write'])('keeps the snapshot and settles waitUntil on %s failure', async (phase) => {
+    const kv = mockKV(snapshot);
+    const fetcher = vi.fn<typeof fetch>();
+    if (phase === 'upstream') fetcher.mockRejectedValue(new Error('unavailable'));
+    else {
+      fetcher.mockResolvedValue(Response.json([]));
+      kv.put.mockRejectedValueOnce(new Error('unavailable'));
+    }
+    const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();
+
+    expect(await fetchMusingsWithCache({ ...params, kv, fetcher, waitUntil }))
+      .toMatchObject({ ...snapshot, status: 'cached', stale: false });
+    await expect(waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
+    expect(await kv.get('musings:v3:1:20')).toEqual(snapshot);
   });
 
   it.each([undefined, 'test-token'])('refreshes a five-minute-old snapshot with token %s', async (token) => {
@@ -196,10 +233,37 @@ it('drops raw HTML and unsafe links while preserving Markdown and hashtags', () 
   expect(html).not.toMatch(/<script|<iframe|javascript:|onerror|onclick/);
 });
 
+it('renders Unicode, hierarchical and punctuation-delimited tags as inline badges', () => {
+  const tag = (name: string) => `<span class="musing-inline-tag" data-tag="${name}">#${name}</span>`;
+  expect(renderSafeMusingMarkdown('#个人工作台 #工作流 #AI/API，试试（#摘抄/诗韵）吧。'))
+    .toBe(`<p>${tag('个人工作台')} ${tag('工作流')} ${tag('AI/API')}，试试（${tag('摘抄/诗韵')}）吧。</p>`);
+});
+
+it('leaves hashtags in headings, code, links, words, URLs, colors and numeric references alone', () => {
+  const source = [
+    '## Heading #标题', '',
+    '`#代码` [#链接](https://example.com/#fragment) https://example.com/#fragment',
+    'issue#word #fff #abcd #0E412A #1a2b3c #aabbccdd #1 #2025', '',
+    '```', '#代码', '```',
+  ].join('\n');
+  const html = renderSafeMusingMarkdown(source);
+  expect(html).not.toContain('musing-inline-tag');
+  expect(html).toContain('<h2>Heading #标题</h2>');
+  expect(html).toContain('<code>#代码</code>');
+  expect(html).toContain('>#链接</a>');
+});
+
+it('drops image-only paragraphs and never trusts raw span attributes', () => {
+  expect(renderSafeMusingMarkdown('![demo](https://example.com/a.png)\n\nNext')).not.toContain('<p></p>');
+  expect(renderSafeMusingMarkdown('![demo](https://example.com/a.png)')).toBe('');
+  expect(renderSafeMusingMarkdown('Text <span class="musing-inline-tag" data-tag="untrusted" style="color:red">raw</span>'))
+    .toBe('<p>Text raw</p>');
+});
+
 it('publishes only independent HTTPS image attachments and ignores legacy KV snapshots', async () => {
   const legacyImage = baseUrl + '/api/file/legacy.png';
   const kv = mockKV();
-  await kv.put('musings:v1:1:20', JSON.stringify({
+  await kv.put('musings:v2:1:20', JSON.stringify({
     ...snapshot,
     items: [{ ...item, images: [legacyImage] }],
     fetchedAt: new Date().toISOString(),
@@ -219,7 +283,7 @@ it('publishes only independent HTTPS image attachments and ignores legacy KV sna
     expect(body).not.toContain(baseUrl);
     expect(JSON.parse(body)).toMatchObject({ status: 'fresh', items: [item] });
     expect(upstream).toHaveBeenCalledOnce();
-    expect(kv.put.mock.calls.at(-1)?.[0]).toBe('musings:v2:1:20');
+    expect(kv.put.mock.calls.at(-1)?.[0]).toBe('musings:v3:1:20');
     expect(kv.put.mock.calls.at(-1)?.[1]).not.toContain(baseUrl);
   } finally {
     upstream.mockRestore();
@@ -235,10 +299,33 @@ it('serves a 200 fallback with cache headers and clamped query parameters', asyn
     } as unknown as Parameters<typeof GET>[0]);
     expect(prerender).toBe(false);
     expect(response.status).toBe(200);
-    expect(response.headers.get('Cache-Control')).toBe('public, max-age=60, stale-while-revalidate=240');
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=120, s-maxage=300, stale-while-revalidate=3600');
     expect(await response.json()).toEqual({
       items: [], fetchedAt: null, stale: true, status: 'fallback', page: 1, size: 50, hasMore: false,
     });
+  } finally {
+    upstream.mockRestore();
+  }
+});
+
+it('binds the Cloudflare runtime context when scheduling an API refresh', async () => {
+  const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json([]));
+  const ctx = {
+    pending: [] as Promise<unknown>[],
+    waitUntil(this: { pending: Promise<unknown>[] }, promise: Promise<unknown>) {
+      this.pending.push(promise);
+    },
+  };
+  const kv = mockKV({ ...snapshot, fetchedAt: '2020-01-01T00:00:00.000Z' });
+  try {
+    const response = await GET({
+      url: new URL('https://site.example/api/musings'),
+      locals: { runtime: { env: { BLINKO_BASE_URL: baseUrl, MUSINGS_KV: kv }, ctx } },
+    } as unknown as Parameters<typeof GET>[0]);
+    expect(await response.json()).toMatchObject({ status: 'cached', items: [item] });
+    expect(ctx.pending).toHaveLength(1);
+    await Promise.all(ctx.pending);
+    expect(await kv.get('musings:v3:1:20')).toMatchObject({ items: [] });
   } finally {
     upstream.mockRestore();
   }

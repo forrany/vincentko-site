@@ -5,6 +5,7 @@
  * page. Parsing happens in an inert `<template>`, so nothing runs or loads
  * while the tree is cleaned.
  */
+import { INLINE_TAG_CLASS, isInlineTag } from './musing-inline-tag';
 
 /** Allowed elements and their allowed attributes (mirrors the server allowlist). */
 const ALLOWED: Record<string, readonly string[]> = {
@@ -43,7 +44,11 @@ function clean(parent: ParentNode): void {
     }
 
     const element = node as Element;
-    const allowed = ALLOWED[element.tagName];
+    const allowed = element.tagName === 'SPAN'
+      ? element.getAttribute('class') === INLINE_TAG_CLASS && isInlineTag(element.getAttribute('data-tag') ?? '')
+        ? ['class', 'data-tag']
+        : undefined
+      : ALLOWED[element.tagName];
     if (!allowed) {
       if (UNWRAP.has(element.tagName)) {
         clean(element);
@@ -63,6 +68,7 @@ function clean(parent: ParentNode): void {
       element.setAttribute('rel', 'noopener noreferrer');
     }
     clean(element);
+    if (element.tagName === 'P' && !element.children.length && !element.textContent?.trim()) element.remove();
   }
 }
 

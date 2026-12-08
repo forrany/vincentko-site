@@ -8,10 +8,8 @@ import { WORK_KINDS, getWorkKind, groupWorks, type WorkKind } from '../../lib/co
 
 const works = await getWorks();
 const { productFde, openSource } = groupWorks(works);
-const leadWork = productFde.find((work) => work.data.slug === 'weaver') ?? productFde[0];
-const otherProductFde = leadWork
-  ? productFde.filter((work) => work.data.slug !== leadWork.data.slug)
-  : [];
+const leadWorks = productFde.filter((work) => work.data.cover);
+const otherProductFde = productFde.filter((work) => !work.data.cover);
 
 const counts = new Map<WorkKind, number>();
 for (const work of works) {
@@ -65,13 +63,13 @@ for (const work of works) {
           />
 
           <div class="works-gallery">
-            {leadWork && (
+            {leadWorks.map((work, index) => (
               <div class="works-lead-wrap" data-works-lead>
-                <div data-work-item data-kind={getWorkKind(leadWork.data)}>
-                  <WorkCard work={leadWork} variant="lead" headingLevel={3} priority={true} />
+                <div data-work-item data-kind={getWorkKind(work.data)}>
+                  <WorkCard work={work} variant="lead" headingLevel={3} priority={index === 0} />
                 </div>
               </div>
-            )}
+            ))}
 
             {otherProductFde.length > 0 && (
               <div class="works-grid" data-works-grid>

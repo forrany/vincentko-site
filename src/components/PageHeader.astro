@@ -29,22 +29,11 @@ const { title, description, eyebrow, titleLang } = Astro.props;
     padding-bottom: clamp(2rem, 4vw, 2.75rem);
   }
 
-  /* The brand's accent rule, repeated once as a quiet marker of context. */
   .page-eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.625rem;
     margin-bottom: 0.875rem;
     color: var(--ink-3);
     font-size: 0.875rem;
     letter-spacing: 0.06em;
-  }
-
-  .page-eyebrow::before {
-    content: '';
-    width: 1px;
-    height: 0.95em;
-    background-color: var(--accent);
   }
 
   .page-title {

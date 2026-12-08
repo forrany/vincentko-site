@@ -1,6 +1,5 @@
 /**
- * State and data helpers for the musings island (`MusingsFeed.tsx`), kept pure
- * so every state the feed can be in is testable without a browser.
+ * State and data helpers for the musings island (`MusingsFeed.tsx`).
  *
  *   loading ─┬─ loaded (items) ─────────────▶ ready   (+ stale banner if served from cache)
  *            ├─ loaded (no items, fresh) ───▶ empty
@@ -71,6 +70,14 @@ function isServedFromCache(payload: MusingsPayload): boolean {
   return payload.stale || payload.degraded === true || payload.status === 'fallback';
 }
 
+function isUsableSnapshot(payload: MusingsPayload): boolean {
+  return (payload.status === 'fresh' || payload.status === 'cached') && !isServedFromCache(payload);
+}
+
+function isOlderSnapshot(incoming: string | null, current: string | null): boolean {
+  return !!current && (!incoming || Date.parse(incoming) < Date.parse(current));
+}
+
 function olderTimestamp(a: string | null, b: string | null): string | null {
   if (!a) return b;
   if (!b) return a;
@@ -84,6 +91,12 @@ export function musingsFeedReducer(state: MusingsFeedState, action: MusingsFeedA
 
     case 'loaded': {
       const { payload } = action;
+      // Revalidation must not replace a list the reader has started paging.
+      if (state.page > 1 || state.loadingMore) return state;
+      if ((state.status === 'ready' || state.status === 'empty')
+        && (!isUsableSnapshot(payload) || isOlderSnapshot(payload.fetchedAt, state.fetchedAt))) {
+        return state;
+      }
       const base = {
         ...state,
         page: payload.page,
@@ -101,6 +114,7 @@ export function musingsFeedReducer(state: MusingsFeedState, action: MusingsFeedA
     }
 
     case 'failed':
+      if (state.status === 'ready' || state.status === 'empty') return state;
       return { ...createMusingsFeedState(state.size), status: 'degraded' };
 
     case 'request-more':
@@ -217,6 +231,32 @@ export function parseMusingsPayload(value: unknown): MusingsPayload | null {
     fetchedAt: typeof fetchedAt === 'string' ? fetchedAt : null,
     ...(degraded === true ? { degraded: true } : {}),
   };
+}
+
+function musingsCacheKey(page: number, size: number): string {
+  return `vincentko:musings:v3:${page}:${size}`;
+}
+
+export function readMusingsCache(page: number, size: number): MusingsPayload | null {
+  try {
+    const raw = window.sessionStorage.getItem(musingsCacheKey(page, size));
+    const payload = raw ? parseMusingsPayload(JSON.parse(raw)) : null;
+    return payload?.page === page && payload.size === size && isUsableSnapshot(payload) ? payload : null;
+  } catch {
+    // Storage can be unavailable during SSR or blocked in the browser.
+    return null;
+  }
+}
+
+export function writeMusingsCache(payload: MusingsPayload): void {
+  if (!isUsableSnapshot(payload)) return;
+  const current = readMusingsCache(payload.page, payload.size);
+  if (current && isOlderSnapshot(payload.fetchedAt, current.fetchedAt)) return;
+  try {
+    window.sessionStorage.setItem(musingsCacheKey(payload.page, payload.size), JSON.stringify(payload));
+  } catch {
+    // Private browsing and quota failures must not affect the feed.
+  }
 }
 
 export class MusingsRequestError extends Error {

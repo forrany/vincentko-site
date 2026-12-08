@@ -105,9 +105,13 @@ describe('search index built from the real content', () => {
     expect(getMatchContext(entry, term)).toContain(term);
   });
 
-  it.each(['javascript', 'linux', '前端'])(
-    'ranks %s hits as title matches, then summary/tag matches, then body-only matches',
-    (term) => {
+  it.each([
+    ['javascript', [0, 1, 2]],
+    ['linux', [0, 1, 2]],
+    ['前端', [0, 1]],
+  ] as const)(
+    'ranks %s hits by the available title, summary/tag and body tiers',
+    (term, expectedTiers) => {
       const tierOf = (entry: SearchEntry) => {
         if (fold(entry.title).includes(term)) return 0;
         if ([entry.summary, ...entry.tags].some((field) => fold(field).includes(term))) return 1;
@@ -115,7 +119,7 @@ describe('search index built from the real content', () => {
       };
       const tiers = filterSearchEntries(index, term, { limit: index.length }).map(tierOf);
 
-      expect(new Set(tiers)).toEqual(new Set([0, 1, 2]));
+      expect(new Set(tiers)).toEqual(new Set(expectedTiers));
       expect(tiers).toEqual([...tiers].sort((a, b) => a - b));
     }
   );

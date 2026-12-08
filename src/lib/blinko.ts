@@ -1,3 +1,4 @@
+import type { Element, Root, RootContent, Text } from 'hast';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeStringify from 'rehype-stringify';
 import remarkGfm from 'remark-gfm';
@@ -5,6 +6,7 @@ import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
 import { unified } from 'unified';
 import { z } from 'zod';
+import { INLINE_TAG_CLASS, INLINE_TAG_FORMAT, INLINE_TAG_TOKEN, isInlineTag } from './musing-inline-tag';
 
 export interface MusingItem {
   id: string;
@@ -31,20 +33,68 @@ export interface KVLike {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
+const TAG_EXCLUDED_ELEMENTS = new Set(['code', 'pre', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const TAG_PATTERN = new RegExp(String.raw`(?:^|[\s\p{Ps}\p{Pi}、，。；：！？])#(${INLINE_TAG_TOKEN})`, 'gu');
+
+function rehypeInlineTags() {
+  function split<T extends RootContent>(node: T): (T | Element | Text)[] {
+    if (node.type === 'element' && !TAG_EXCLUDED_ELEMENTS.has(node.tagName)) {
+      node.children = node.children.flatMap(split);
+    }
+    if (node.type !== 'text') return [node];
+    const parts: (Element | Text)[] = [];
+    let from = 0;
+    for (const match of node.value.matchAll(TAG_PATTERN)) {
+      const tag = match[1];
+      if (!tag || !isInlineTag(tag)) continue;
+      const start = match.index + match[0].length - tag.length - 1;
+      if (from < start) parts.push({ type: 'text', value: node.value.slice(from, start) });
+      parts.push({
+        type: 'element',
+        tagName: 'span',
+        properties: { className: [INLINE_TAG_CLASS], dataTag: tag },
+        children: [{ type: 'text', value: `#${tag}` }],
+      });
+      from = start + tag.length + 1;
+    }
+    if (from === 0) return [node];
+    if (from < node.value.length) parts.push({ type: 'text', value: node.value.slice(from) });
+    return parts;
+  }
+  return (tree: Root) => { tree.children = tree.children.flatMap(split); };
+}
+
+function rehypeRemoveEmptyParagraphs() {
+  function keep(node: RootContent): boolean {
+    if (node.type !== 'element') return true;
+    node.children = node.children.filter(keep);
+    return node.tagName !== 'p' || node.children.some((child) =>
+      child.type === 'element' || (child.type === 'text' && child.value.trim() !== ''),
+    );
+  }
+  return (tree: Root) => { tree.children = tree.children.filter(keep); };
+}
+
 const markdown = unified()
   .use(remarkParse)
   .use(remarkGfm)
   // Never parse raw upstream HTML, even if it appears inside a Markdown paragraph.
   .use(remarkRehype)
+  .use(rehypeInlineTags)
   .use(rehypeSanitize, {
     tagNames: [
       'p', 'strong', 'em', 'code', 'pre', 'a', 'ul', 'ol', 'li', 'blockquote', 'br', 'del',
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'span',
     ],
-    attributes: { a: ['href', 'title'], ol: ['start'] },
+    attributes: {
+      a: ['href', 'title'],
+      ol: ['start'],
+      span: [['className', INLINE_TAG_CLASS], ['dataTag', INLINE_TAG_FORMAT]],
+    },
     protocols: { href: ['http', 'https', 'mailto'] },
     required: { a: { rel: ['noopener', 'noreferrer'] } },
   })
+  .use(rehypeRemoveEmptyParagraphs)
   .use(rehypeStringify);
 
 export function renderSafeMusingMarkdown(source: string): string {
@@ -149,6 +199,7 @@ interface MusingsParams {
   baseUrl?: string;
   token?: string;
   kv?: KVLike;
+  waitUntil?: (promise: Promise<unknown>) => void;
   fetcher?: typeof fetch;
   now?: () => number;
   softTtlMs?: number;
@@ -161,6 +212,7 @@ export async function fetchMusingsWithCache({
   baseUrl,
   token,
   kv,
+  waitUntil,
   fetcher = fetch,
   now = Date.now,
   softTtlMs = 300_000,
@@ -172,8 +224,8 @@ export async function fetchMusingsWithCache({
   const empty = { items: [], fetchedAt: null, hasMore: false };
   if (!baseUrl?.trim()) return { ...empty, ...pagination, stale: false, status: 'unconfigured' };
 
-  // v1 snapshots may contain URLs resolved against the private Blinko origin.
-  const key = `musings:v2:${page}:${size}`;
+  // v3 snapshots include the sanitized inline-tag markup.
+  const key = `musings:v3:${page}:${size}`;
   let cached: z.infer<typeof snapshotSchema> | undefined;
   try {
     const parsed = snapshotSchema.safeParse(await kv?.get(key, 'json'));
@@ -182,21 +234,31 @@ export async function fetchMusingsWithCache({
     // KV is optional. If it cannot be read, try the upstream directly.
   }
 
-  if (cached && now() - Date.parse(cached.fetchedAt) < softTtlMs) {
-    return { ...cached, ...pagination, stale: false, status: 'cached' };
+  const endpointBase = baseUrl.trim().replace(/\/+$/, '');
+  if (cached) {
+    const result = { ...cached, ...pagination, stale: false, status: 'cached' } as const;
+    if (now() - Date.parse(cached.fetchedAt) < softTtlMs) return result;
+    if (waitUntil) {
+      waitUntil(refresh().then(() => undefined, () => undefined));
+      return result;
+    }
   }
 
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error('Blinko request timed out'));
-    }, timeoutMs);
-  });
-  let fresh: z.infer<typeof snapshotSchema>;
   try {
-    const endpointBase = baseUrl.trim().replace(/\/+$/, '');
+    return { ...await refresh(), ...pagination, stale: false, status: 'fresh' };
+  } catch {
+    return { ...(cached ?? empty), ...pagination, stale: true, status: 'fallback' };
+  }
+
+  async function refresh(): Promise<z.infer<typeof snapshotSchema>> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('Blinko request timed out'));
+      }, timeoutMs);
+    });
     const load = async () => {
       const response = await fetcher(`${endpointBase}/api/v1/note/public-list`, {
         method: 'POST',
@@ -217,24 +279,25 @@ export async function fetchMusingsWithCache({
       if (!notes) throw new Error('Invalid Blinko response');
       return notes;
     };
-    const notes = await Promise.race([load(), deadline]);
-    fresh = {
-      items: normalizeBlinkoNotes(notes, endpointBase),
-      fetchedAt: new Date(now()).toISOString(),
-      // Blinko returns an array without a total. A full page may have a successor.
-      hasMore: notes.length >= size,
-    };
-  } catch {
-    return { ...(cached ?? empty), ...pagination, stale: true, status: 'fallback' };
-  } finally {
-    clearTimeout(timer);
-  }
+    let fresh: z.infer<typeof snapshotSchema>;
+    try {
+      const notes = await Promise.race([load(), deadline]);
+      fresh = {
+        items: normalizeBlinkoNotes(notes, endpointBase),
+        fetchedAt: new Date(now()).toISOString(),
+        // Blinko returns an array without a total. A full page may have a successor.
+        hasMore: notes.length >= size,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
 
-  try {
-    // No hard TTL, so the last good snapshot remains available during long outages.
-    await kv?.put(key, JSON.stringify(fresh));
-  } catch {
-    // A KV write failure does not invalidate the upstream response.
+    try {
+      // No hard TTL, so the last good snapshot remains available during long outages.
+      await kv?.put(key, JSON.stringify(fresh));
+    } catch {
+      // A KV write failure does not invalidate the upstream response.
+    }
+    return fresh;
   }
-  return { ...fresh, ...pagination, stale: false, status: 'fresh' };
 }

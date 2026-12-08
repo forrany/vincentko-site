@@ -20,6 +20,8 @@ import {
   filterMusingsByTag,
   formatMusingTime,
   musingsFeedReducer,
+  readMusingsCache,
+  writeMusingsCache,
   type MusingItem,
   type MusingsFeedState,
   type MusingsPayload,
@@ -43,21 +45,32 @@ function sanitizePayload(payload: MusingsPayload): MusingsPayload {
   };
 }
 
+function initializeFeed(size: number): MusingsFeedState {
+  const initial = createMusingsFeedState(size);
+  const cached = readMusingsCache(1, size);
+  return cached ? musingsFeedReducer(initial, { type: 'loaded', payload: sanitizePayload(cached) }) : initial;
+}
+
 export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeedProps) {
-  const [state, dispatch] = useReducer(musingsFeedReducer, size, createMusingsFeedState);
-  const busy = useRef(false);
+  const [state, dispatch] = useReducer(musingsFeedReducer, size, initializeFeed);
+  const loadingFirst = useRef(false);
+  const loadingMore = useRef(false);
   const alive = useRef(true);
 
-  const load = useCallback(async () => {
-    busy.current = true;
-    dispatch({ type: 'request' });
+  const load = useCallback(async (retry = false) => {
+    if (loadingFirst.current) return;
+    loadingFirst.current = true;
+    if (retry) dispatch({ type: 'request' });
     try {
-      const payload = sanitizePayload(await fetchMusingsPage(1, size));
-      if (alive.current) dispatch({ type: 'loaded', payload });
+      const payload = await fetchMusingsPage(1, size);
+      if (alive.current) {
+        writeMusingsCache(payload);
+        dispatch({ type: 'loaded', payload: sanitizePayload(payload) });
+      }
     } catch {
       if (alive.current) dispatch({ type: 'failed' });
     } finally {
-      busy.current = false;
+      loadingFirst.current = false;
     }
   }, [size]);
 
@@ -70,8 +83,8 @@ export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeed
   }, [load]);
 
   const loadMore = async () => {
-    if (busy.current || state.status !== 'ready' || !state.hasMore) return;
-    busy.current = true;
+    if (loadingMore.current || state.status !== 'ready' || !state.hasMore) return;
+    loadingMore.current = true;
     dispatch({ type: 'request-more' });
     try {
       const payload = sanitizePayload(await fetchMusingsPage(state.page + 1, size));
@@ -79,15 +92,19 @@ export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeed
     } catch {
       if (alive.current) dispatch({ type: 'failed-more' });
     } finally {
-      busy.current = false;
+      loadingMore.current = false;
     }
   };
+
+  // Session storage is client-only. Leave the SSR island empty so repeat
+  // visits never paint a server skeleton before the cached notes hydrate.
+  if (typeof window === 'undefined') return null;
 
   return (
     <MusingsView
       state={state}
       variant={variant}
-      onRetry={() => void load()}
+      onRetry={() => void load(true)}
       onLoadMore={() => void loadMore()}
       onSelectTag={(tag) => dispatch({ type: 'select-tag', tag })}
       onOpenImage={(src, trigger) => openLightbox({ src, trigger })}

@@ -26,7 +26,7 @@ const { work } = Astro.props;
 const { data } = work;
 const kind = getWorkKind(data);
 const closed = kind === 'fde';
-const cover = closed ? undefined : data.cover;
+const cover = data.cover;
 const coverExternal = cover ? isExternalUrl(cover) : false;
 
 const [{ Content }, relatedPosts, serials] = await Promise.all([

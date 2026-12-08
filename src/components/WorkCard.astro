@@ -2,14 +2,14 @@
 /**
  * Work cards.
  *
- * - `lead`: the wide showcase (Weaver). The real product screenshot sits on a
+ * - `lead`: the wide showcase. The real product screenshot sits on a
  *   muted mat like a plate tipped into a book, text and actions beside it.
  * - `card`: a typographic hairline card for the grid. The title link stretches
  *   over the whole card; an external link, if any, sits above it.
  * - `compact`: a one-line pointer used under articles (`relatedWork`).
  *
- * Closed-source FDE deliveries (`kind: fde`) never show a cover and get a
- * neutral badge with a lock, staying inside the public boundary.
+ * Closed-source FDE deliveries (`kind: fde`) get a neutral lock badge and
+ * can show a cover when the work includes a public screenshot.
  */
 import type { CollectionEntry } from 'astro:content';
 import Icon from './Icon.astro';
@@ -33,8 +33,17 @@ const Heading = headingLevel === 2 ? 'h2' : 'h3';
 const primary = data.links.find((link) => link.primary) ?? data.links[0];
 const secondaryLinks = data.links.filter((link) => link !== primary);
 const externalLinks = data.links.filter((link) => isExternalUrl(link.url));
-const cover = closed ? undefined : data.cover;
-const coverExternal = cover ? isExternalUrl(cover) : false;
+const cover = data.cover;
+const imageProps = {
+  src: cover,
+  alt: '',
+  width: 1280,
+  height: 800,
+  loading: priority ? 'eager' : 'lazy',
+  fetchpriority: priority ? 'high' : undefined,
+  decoding: 'async',
+  referrerpolicy: cover && isExternalUrl(cover) ? 'no-referrer' : undefined,
+} as const;
 ---
 
 {
@@ -42,16 +51,7 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
     <article class="work-lead" data-kind={kind} aria-labelledby={`work-${data.slug}`}>
       {cover && (
         <a href={href} class="work-plate" tabindex="-1" aria-hidden="true">
-          <img
-            src={cover}
-            alt=""
-            width="1280"
-            height="800"
-            loading={priority ? 'eager' : 'lazy'}
-            fetchpriority={priority ? 'high' : undefined}
-            decoding="async"
-            referrerpolicy={coverExternal ? 'no-referrer' : undefined}
-          />
+          <img {...imageProps} />
         </a>
       )}
       <div class="work-lead-body">
@@ -86,7 +86,7 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
               )}
             </a>
           )}
-          <a href={href} class="btn btn-secondary">
+          <a href={href} class:list={['btn', primary ? 'btn-secondary' : 'btn-primary']}>
             了解更多
           </a>
         </div>
@@ -122,6 +122,7 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
 {
   variant === 'card' && (
     <article class="work-card" data-kind={kind}>
+      {cover && <div class="work-card-plate"><img {...imageProps} /></div>}
       <p class="work-badge">
         {closed && <Icon name="lock" size={13} />}
         {data.statusBadge}
@@ -262,7 +263,8 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
     background-color: var(--surface-muted);
   }
 
-  .work-plate img {
+  .work-plate img,
+  .work-card-plate img {
     display: block;
     width: 100%;
     height: auto;
@@ -275,7 +277,8 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
       0 18px 40px -28px rgb(34 33 30 / 0.35);
   }
 
-  :global(html.dark) .work-plate img {
+  :global(html.dark) .work-plate img,
+  :global(html.dark) .work-card-plate img {
     filter: brightness(0.92);
     box-shadow:
       0 0 0 1px var(--line-strong),
@@ -381,6 +384,11 @@ const coverExternal = cover ? isExternalUrl(cover) : false;
 
   .work-card .work-title {
     margin-top: 0.25rem;
+  }
+
+  .work-card-plate {
+    width: 100%;
+    margin-bottom: 0.25rem;
   }
 
   /* The title link covers the whole card; the card shows its focus ring. */

@@ -11,8 +11,9 @@ import '../styles/lightbox.css';
 
 const [works, posts, serials] = await Promise.all([getWorks(), getPublishedPosts(), getSerials()]);
 
-const leadWork = works.find((work) => work.data.slug === 'weaver') ?? works[0];
-const otherWorks = leadWork ? works.filter((work) => work.data.slug !== leadWork.data.slug) : [];
+const isShowcase = ({ data }: (typeof works)[number]) => data.featured && !!data.cover;
+const leadWorks = works.filter(isShowcase);
+const otherWorks = works.filter((work) => !isShowcase(work));
 const recentPosts = posts.slice(0, 5);
 const { github, x } = SITE.social;
 ---
@@ -23,7 +24,7 @@ const { github, x } = SITE.social;
     <h1 id="hero-title" class="hero-title">{SITE.author}</h1>
     <p class="hero-role">前端与大数据 / AI-Ops 工程师 · 独立开发者 · FDE 实践者</p>
     <p class="hero-bio">
-      独立制作 Chrome 扩展 Weaver，以 FDE 角色交付跨平台桌面 AI Agent，也维护和参与开源项目。这里安放我的作品、工程长文与日常随想。
+      独立做 Chrome 扩展 Weaver，帮团队把桌面 AI Agent 做到落地，也维护和参与几个开源项目。这里放我的作品、工程长文与日常随想。
     </p>
 
     <div class="hero-bar">
@@ -88,9 +89,11 @@ const { github, x } = SITE.social;
     </SectionHeading>
 
     {
-      leadWork && (
+      leadWorks.length > 0 && (
         <div class="works-lead-slot">
-          <WorkCard work={leadWork} variant="lead" headingLevel={3} priority={true} />
+          {leadWorks.map((work, index) => (
+            <WorkCard work={work} variant="lead" headingLevel={3} priority={index === 0} />
+          ))}
         </div>
       )
     }
@@ -133,7 +136,7 @@ const { github, x } = SITE.social;
     </SectionHeading>
 
     <div class="home-musings-box">
-      <MusingsFeed client:visible variant="compact" size={3} />
+      <MusingsFeed client:idle variant="compact" size={3} />
     </div>
   </section>
 </BaseLayout>
@@ -145,20 +148,10 @@ const { github, x } = SITE.social;
   }
 
   .hero-eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.625rem;
     margin-bottom: 0.75rem;
     color: var(--ink-3);
     font-size: 0.875rem;
     letter-spacing: 0.08em;
-  }
-
-  .hero-eyebrow::before {
-    content: '';
-    width: 1px;
-    height: 0.95em;
-    background-color: var(--accent);
   }
 
   .hero-title {
@@ -252,6 +245,8 @@ const { github, x } = SITE.social;
   }
 
   .works-lead-slot {
+    display: grid;
+    gap: clamp(1rem, 2vw, 1.375rem);
     margin-bottom: clamp(1rem, 2vw, 1.375rem);
   }
 
@@ -264,6 +259,12 @@ const { github, x } = SITE.social;
   @media (width >= 48rem) {
     .works-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (width >= 64rem) {
+    .works-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
   }
 

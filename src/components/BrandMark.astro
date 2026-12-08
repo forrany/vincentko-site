@@ -1,6 +1,6 @@
 ---
 /**
- * 「闻｜言」 wordmark: two book-serif characters split by a hairline in accent ink.
+ * 「闻｜言」 wordmark: two book-serif characters split by a neutral hairline.
  * The rule draws in once per session (see the theme script in BaseLayout).
  */
 interface Props {
@@ -47,13 +47,16 @@ const { subtitle = false, size = 'md', label = '闻言 · Vincent Ko' } = Astro.
     width: 1px;
     height: 1em;
     margin-inline: 0.36em;
-    background-color: var(--accent);
+    background-color: var(--line-strong);
     transform-origin: 50% 0;
-    transition: transform var(--duration-slow) var(--ease-ink);
+    transition:
+      background-color var(--duration-fast) ease-out,
+      transform var(--duration-slow) var(--ease-ink);
   }
 
   :global(a:hover) > .brand .brand-rule,
   :global(a:focus-visible) > .brand .brand-rule {
+    background-color: var(--ink-2);
     transform: scaleY(1.3);
   }
 
