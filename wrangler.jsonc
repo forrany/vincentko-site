@@ -3,13 +3,12 @@
   "name": "vincentko-site",
   "compatibility_date": "2026-12-08",
   "pages_build_output_dir": "./dist",
-  // Blinko musings cache. Replace the placeholder id with the real one from
-  // `wrangler kv namespace create MUSINGS_KV` before the first production deploy.
+  // Blinko musings cache (Cloudflare KV).
   "kv_namespaces": [
     {
       "binding": "MUSINGS_KV",
-      "id": "00000000000000000000000000000000",
-      "preview_id": "00000000000000000000000000000000"
+      "id": "52f4378005384a58a4b6f898f87782fc",
+      "preview_id": "783dfc652373459e9638c80a25ab88fe"
     }
   ]
 }
