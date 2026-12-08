@@ -13,7 +13,9 @@
     "preview": "astro preview",
     "sync": "astro sync",
     "check": "astro check",
-    "test": "vitest run"
+    "test": "vitest run",
+    "migrate:halo": "node scripts/migrate-halo/export-halo.mjs",
+    "audit:content": "node scripts/migrate-halo/audit-migrated.mjs"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^12.6.13",
@@ -31,9 +33,14 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@types/node": "^24.19.4",
+    "pg": "^8.23.1",
+    "remark-parse": "^11.0.0",
+    "turndown": "^7.2.5",
     "typescript": "^5.9.3",
+    "unified": "^11.0.5",
     "vitest": "^5.1.2",
-    "wrangler": "4.59.2"
+    "wrangler": "4.59.2",
+    "yaml": "^2.9.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": ["esbuild", "sharp", "workerd"]

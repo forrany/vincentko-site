@@ -1,15 +1,18 @@
 import { z } from 'zod';
 
-/**
- * Canonical URL slug. Halo 2 slugs are preserved verbatim under `/archives/<slug>`,
- * so anything that would create a nested path or inject whitespace is rejected.
- */
+/** ASCII URL slug for works. */
 export const slugSchema = z
   .string()
   .regex(
     /^[a-zA-Z0-9._-]+$/,
     'slug 只能包含字母、数字、点(.)、下划线(_)和连字符(-)，不能包含斜杠或空格'
   );
+
+/** Keep raw Halo slugs, including Chinese characters, as one safe path segment. */
+const postSlugSchema = z
+  .string()
+  .regex(/^[\p{L}\p{M}\p{N}._-]+$/u, '文章 slug 不得包含路径分隔符或空格')
+  .refine((slug) => slug !== '.' && slug !== '..', '文章 slug 不得是 . 或 ..');
 
 /** Accepts absolute http(s) URLs, mailto: links, or site-relative paths. */
 const linkTargetSchema = z
@@ -26,7 +29,7 @@ const frontmatterDateSchema = z.coerce.date();
 /** `src/content/posts/**` —— 长文（`/archives/<slug>`）。 */
 export const postFrontmatterSchema = z.object({
   title: z.string().min(1),
-  slug: slugSchema,
+  slug: postSlugSchema,
   publishedAt: frontmatterDateSchema,
   updatedAt: frontmatterDateSchema.optional(),
   summary: z.string().min(1).optional(),
