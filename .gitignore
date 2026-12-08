@@ -9,8 +9,7 @@ dist/
 .wrangler/
 
 # environment
-.env
-.env.*
+.env*
 
 # scratch / migration workspace
 tmp-halo-export/
