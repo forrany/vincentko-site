@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .plate { fill: #22211e; }
+    .ink { fill: #faf9f6; }
+    .dot { fill: #89abd2; }
+    @media (prefers-color-scheme: dark) {
+      .plate { fill: #e8e6e1; }
+      .ink { fill: #16171a; }
+      .dot { fill: #2b5a8c; }
+    }
+  </style>
+  <rect class="plate" width="32" height="32" rx="7" />
+  <!-- 言: dot, long stroke, two short strokes, 口 -->
+  <rect class="dot" x="14.5" y="4.4" width="3" height="3" rx="0.6" />
+  <rect class="ink" x="7" y="8.8" width="18" height="2.3" rx="0.4" />
+  <rect class="ink" x="10" y="12.8" width="12" height="2.1" rx="0.4" />
+  <rect class="ink" x="10" y="16.4" width="12" height="2.1" rx="0.4" />
+  <path class="ink" fill-rule="evenodd" d="M10 20.2h12v7.4H10z M12.1 22.3v3.2h7.8v-3.2z" />
+</svg>

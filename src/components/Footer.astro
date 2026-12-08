@@ -1,0 +1,51 @@
+---
+import BrandMark from './BrandMark.astro';
+import { SITE } from '../lib/site';
+
+const year = new Date().getFullYear();
+const { github, x } = SITE.social;
+
+const links = [
+  { href: '/timeline', label: '归档时间线' },
+  { href: SITE.rss, label: 'RSS', type: 'application/rss+xml' },
+  { href: github.url, label: github.label, ariaLabel: `GitHub（${github.handle}）`, rel: 'me' },
+  { href: x.url, label: x.label, ariaLabel: `X（${x.handle}）`, rel: 'me' },
+];
+---
+
+<footer class="site-footer container-shell">
+  <div
+    class="flex flex-col gap-6 border-t py-10 md:flex-row md:items-center md:justify-between md:py-12"
+  >
+    <div class="flex items-baseline gap-4">
+      <BrandMark size="sm" label="闻言" />
+      <p class="text-[0.8125rem] text-ink-3">© {year} {SITE.author}</p>
+    </div>
+
+    <nav aria-label="页脚">
+      <ul class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-ink-2">
+        {
+          links.map((link) => (
+            <li>
+              <a
+                href={link.href}
+                type={link.type}
+                rel={link.rel}
+                aria-label={link.ariaLabel}
+                class="link-underline inline-block py-1 hover:text-ink-1"
+              >
+                {link.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    margin-top: clamp(4rem, 10vw, 7rem);
+  }
+</style>

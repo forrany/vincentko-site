@@ -1,0 +1,155 @@
+---
+import '../styles/global.css';
+import Footer from '../components/Footer.astro';
+import Header from '../components/Header.astro';
+import SearchDialog from '../components/SearchDialog';
+import { SITE, buildCanonicalUrl, formatPageTitle } from '../lib/site';
+
+interface Props {
+  /** Page title; the site name is appended (`作品 · 闻｜言`). */
+  title: string;
+  description?: string;
+  lang?: 'zh' | 'en';
+  /** Absolute URL or site-relative path; enables `summary_large_image` cards. */
+  ogImage?: string;
+  /** Overrides the canonical path (defaults to the current path, trailing slash dropped). */
+  canonicalPath?: string;
+}
+
+const { title, description = SITE.description, lang = 'zh', ogImage, canonicalPath } = Astro.props;
+
+const site = Astro.site ?? new URL(SITE.url);
+const pageTitle = formatPageTitle(title);
+const canonicalUrl = buildCanonicalUrl(canonicalPath ?? Astro.url.pathname, site);
+const ogImageUrl = ogImage ? new URL(ogImage, site).href : undefined;
+const htmlLang = lang === 'en' ? 'en' : 'zh-CN';
+const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
+---
+
+<!doctype html>
+<html lang={htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#faf9f6" />
+
+    {
+      /*
+       * Theme init. Runs before first paint: stored choice, else the OS preference.
+       * window.__theme.set/toggle persist the choice and dispatch `theme-change`
+       * ({ theme, source }) on window so islands such as Giscus can follow.
+       */
+    }
+    <script is:inline>
+      (() => {
+        const root = document.documentElement;
+        const KEY = 'vk:theme';
+        const colors = { light: '#faf9f6', dark: '#16171a' };
+        const media = window.matchMedia('(prefers-color-scheme: dark)');
+        const meta = document.querySelector('meta[name="theme-color"]');
+
+        const stored = () => {
+          try {
+            const value = localStorage.getItem(KEY);
+            return value === 'light' || value === 'dark' ? value : null;
+          } catch {
+            return null;
+          }
+        };
+        const current = () => (root.classList.contains('dark') ? 'dark' : 'light');
+        const apply = (theme) => {
+          root.classList.toggle('dark', theme === 'dark');
+          meta?.setAttribute('content', colors[theme]);
+        };
+        const announce = (theme, source) => {
+          window.dispatchEvent(new CustomEvent('theme-change', { detail: { theme, source } }));
+        };
+        // Swap without element transitions; cross-fade with a view transition when allowed.
+        const swap = (theme, source) => {
+          const run = () => {
+            root.classList.add('theme-switching');
+            apply(theme);
+            announce(theme, source);
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => root.classList.remove('theme-switching'))
+            );
+          };
+          const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (document.startViewTransition && !calm) document.startViewTransition(run);
+          else run();
+        };
+
+        apply(stored() ?? (media.matches ? 'dark' : 'light'));
+
+        const platform = navigator.userAgentData?.platform || navigator.userAgent;
+        root.dataset.platform = /mac|iphone|ipad|ipod/i.test(platform) ? 'mac' : 'other';
+
+        // The brand rule draws in on the first page view of a session only.
+        try {
+          if (!sessionStorage.getItem('vk:intro')) {
+            root.dataset.intro = '';
+            sessionStorage.setItem('vk:intro', '1');
+          }
+        } catch {}
+
+        window.__theme = {
+          get: current,
+          set(theme) {
+            if (theme !== 'light' && theme !== 'dark') return;
+            try {
+              localStorage.setItem(KEY, theme);
+            } catch {}
+            if (theme !== current()) swap(theme, 'user');
+          },
+          toggle() {
+            this.set(current() === 'dark' ? 'light' : 'dark');
+          },
+        };
+
+        media.addEventListener('change', (event) => {
+          if (stored()) return;
+          swap(event.matches ? 'dark' : 'light', 'system');
+        });
+      })();
+    </script>
+
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="author" content={SITE.author} />
+    <meta name="generator" content={Astro.generator} />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="alternate" type="application/rss+xml" title={SITE.name} href="/rss.xml" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:locale" content={ogLocale} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonicalUrl} />
+    {ogImageUrl && <meta property="og:image" content={ogImageUrl} />}
+
+    <meta name="twitter:card" content={ogImageUrl ? 'summary_large_image' : 'summary'} />
+    <meta name="twitter:site" content={SITE.social.x.handle} />
+    <meta name="twitter:creator" content={SITE.social.x.handle} />
+    <meta name="twitter:title" content={pageTitle} />
+    <meta name="twitter:description" content={description} />
+    {ogImageUrl && <meta name="twitter:image" content={ogImageUrl} />}
+
+    {/* Page-specific head tags (article:published_time, JSON-LD, …). */}
+    <slot name="head" />
+  </head>
+
+  <body class="flex flex-col bg-paper text-ink-1">
+    <a href="#main" class="skip-link">跳到正文</a>
+    <Header />
+    <main id="main" class="flex-1">
+      <slot />
+    </main>
+    <Footer />
+    <SearchDialog client:idle={{ timeout: 1500 }} />
+  </body>
+</html>
