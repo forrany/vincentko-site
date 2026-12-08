@@ -5,12 +5,16 @@ import mdx from '@astrojs/mdx';
 import preact from '@astrojs/preact';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
-import { rehypeExternalImageNoReferrer } from './src/lib/markdown';
+import { rehypeDemoteH1, rehypeExternalImageNoReferrer } from './src/lib/markdown';
 
 // https://astro.build/config
 export default defineConfig({
   site: 'https://vincentko.top',
   output: 'static',
+  trailingSlash: 'never',
+  build: {
+    format: 'file',
+  },
   adapter: cloudflare({
     imageService: 'compile',
   }),
@@ -19,11 +23,17 @@ export default defineConfig({
     plugins: [tailwindcss()],
   },
   markdown: {
-    rehypePlugins: [rehypeExternalImageNoReferrer],
+    rehypePlugins: [rehypeExternalImageNoReferrer, rehypeDemoteH1],
     shikiConfig: {
       themes: {
         light: 'github-light',
         dark: 'github-dark',
+      },
+      langAlias: {
+        node: 'javascript',
+        config: 'ssh-config',
+        终端: 'bash',
+        JavaScript: 'javascript',
       },
     },
   },

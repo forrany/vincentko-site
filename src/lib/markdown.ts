@@ -32,3 +32,20 @@ export function rehypeExternalImageNoReferrer(): Transformer<Root, Root> {
     return root;
   };
 }
+
+function demoteH1(node: Nodes): void {
+  if (node.type === 'element' && node.tagName === 'h1') node.tagName = 'h2';
+  if ('children' in node) node.children.forEach(demoteH1);
+}
+
+/**
+ * The page template owns the only `<h1>`: the post or work title. Body headings
+ * written as `# …`, common in posts migrated from Halo, become `<h2>`, so the
+ * document outline and the table of contents start one level below the title.
+ * Register after `rehypeExternalImageNoReferrer`, which parses raw HTML first.
+ */
+export function rehypeDemoteH1(): Transformer<Root, Root> {
+  return (tree) => {
+    demoteH1(tree);
+  };
+}

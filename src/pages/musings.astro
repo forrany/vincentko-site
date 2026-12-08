@@ -1,0 +1,28 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import MusingsFeed from '../components/MusingsFeed';
+import PageHeader from '../components/PageHeader.astro';
+import '../styles/lightbox.css';
+---
+
+<BaseLayout
+  title="随想"
+  description="零散的工程念头、产品碎片与日常记录，同步自 Blinko 公开笔记。"
+>
+  <PageHeader
+    title="随想"
+    description="一些不成篇的工程念头、工具观察与日常片段，同步自公开的 Blinko 笔记。"
+  />
+
+  <section class="container-shell musings-section" aria-label="随想时间流">
+    <div class="musings-wrap">
+      <MusingsFeed client:load variant="full" size={20} />
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .musings-wrap {
+    max-width: 50rem;
+  }
+</style>

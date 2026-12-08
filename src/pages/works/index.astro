@@ -1,0 +1,253 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import WorkCard from '../../components/WorkCard.astro';
+import { getWorks } from '../../lib/collections';
+import { WORK_KINDS, getWorkKind, groupWorks, type WorkKind } from '../../lib/content';
+
+const works = await getWorks();
+const { productFde, openSource } = groupWorks(works);
+const leadWork = productFde.find((work) => work.data.slug === 'weaver') ?? productFde[0];
+const otherProductFde = leadWork
+  ? productFde.filter((work) => work.data.slug !== leadWork.data.slug)
+  : [];
+
+const counts = new Map<WorkKind, number>();
+for (const work of works) {
+  const kind = getWorkKind(work.data);
+  counts.set(kind, (counts.get(kind) ?? 0) + 1);
+}
+---
+
+<BaseLayout
+  title="作品"
+  description="Vincent Ko 的独立产品、FDE 商业交付与开源项目：Weaver、比邻·Aside、Awesome-Ollama-Server 等。"
+>
+  <PageHeader
+    title="作品"
+    description="独立产品、FDE 商业交付与开源项目。有些仍在持续迭代，有些记录着阶段性的工程实践。"
+  >
+    <div class="works-filter" role="group" aria-label="按类别筛选作品" data-works-filter>
+      <button type="button" class="filter-chip" data-filter="all" aria-pressed="true">
+        全部
+        <span class="filter-count" aria-label={`${works.length} 个`}>{works.length}</span>
+      </button>
+      {
+        WORK_KINDS.map(({ kind, label }) => {
+          const count = counts.get(kind) ?? 0;
+          return (
+            <button type="button" class="filter-chip" data-filter={kind} aria-pressed="false">
+              {label}
+              <span class="filter-count" aria-label={`${count} 个`}>
+                {count}
+              </span>
+            </button>
+          );
+        })
+      }
+    </div>
+    <p class="sr-only" role="status" data-works-status></p>
+  </PageHeader>
+
+  <div class="container-shell works-sections">
+    {
+      productFde.length > 0 && (
+        <section
+          class="works-group"
+          aria-labelledby="works-product-fde"
+          data-works-group="product-fde"
+        >
+          <SectionHeading
+            id="works-product-fde"
+            title="独立产品与 FDE 商业交付"
+            description="从零到一的产品打造，以及面向业务场景的端到端交付"
+          />
+
+          <div class="works-gallery">
+            {leadWork && (
+              <div class="works-lead-wrap" data-works-lead>
+                <div data-work-item data-kind={getWorkKind(leadWork.data)}>
+                  <WorkCard work={leadWork} variant="lead" headingLevel={3} priority={true} />
+                </div>
+              </div>
+            )}
+
+            {otherProductFde.length > 0 && (
+              <div class="works-grid" data-works-grid>
+                {otherProductFde.map((work) => (
+                  <div data-work-item data-kind={getWorkKind(work.data)}>
+                    <WorkCard work={work} variant="card" headingLevel={3} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )
+    }
+
+    {
+      openSource.length > 0 && (
+        <section
+          class="works-group"
+          aria-labelledby="works-open-source"
+          data-works-group="open-source"
+        >
+          <SectionHeading
+            id="works-open-source"
+            title="开源项目与社区贡献"
+            description="公开发布的工具、控制台与社区协作"
+          />
+
+          <div class="works-grid" data-works-grid>
+            {openSource.map((work) => (
+              <div data-work-item data-kind={getWorkKind(work.data)}>
+                <WorkCard work={work} variant="card" headingLevel={3} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )
+    }
+  </div>
+</BaseLayout>
+
+<style>
+  .works-filter {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4375rem;
+    min-height: 2.125rem;
+    padding-inline: 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      border-color var(--duration-fast) ease-out,
+      color var(--duration-fast) ease-out,
+      background-color var(--duration-fast) ease-out;
+  }
+
+  .filter-count {
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (hover: hover) {
+    .filter-chip:hover {
+      border-color: var(--line-strong);
+      color: var(--ink-1);
+    }
+  }
+
+  .filter-chip[aria-pressed='true'] {
+    border-color: transparent;
+    background-color: var(--ink-1);
+    color: var(--paper);
+  }
+
+  .filter-chip[aria-pressed='true'] .filter-count {
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  .works-sections {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(2.75rem, 6vw, 4.25rem);
+  }
+
+  .works-gallery {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(1rem, 2vw, 1.375rem);
+  }
+
+  .works-group[hidden],
+  .works-lead-wrap[hidden],
+  .works-grid[hidden],
+  [data-work-item][hidden] {
+    display: none;
+  }
+
+  .works-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(1rem, 2vw, 1.375rem);
+  }
+
+  @media (width >= 48rem) {
+    .works-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>
+
+<script>
+  const filterGroup = document.querySelector<HTMLElement>('[data-works-filter]');
+  const buttons = filterGroup ? [...filterGroup.querySelectorAll<HTMLButtonElement>('button[data-filter]')] : [];
+  const items = [...document.querySelectorAll<HTMLElement>('[data-work-item]')];
+  const groups = [...document.querySelectorAll<HTMLElement>('[data-works-group]')];
+  const containers = [...document.querySelectorAll<HTMLElement>('[data-works-lead], [data-works-grid]')];
+  const status = document.querySelector<HTMLElement>('[data-works-status]');
+
+  const validFilters = new Set(buttons.map((button) => button.dataset.filter ?? 'all'));
+
+  const applyFilter = (kind: string, announce = false) => {
+    const selected = validFilters.has(kind) ? kind : 'all';
+    let visibleCount = 0;
+
+    for (const button of buttons) {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === selected));
+    }
+
+    for (const item of items) {
+      const show = selected === 'all' || item.dataset.kind === selected;
+      item.hidden = !show;
+      if (show) visibleCount += 1;
+    }
+
+    for (const container of containers) {
+      container.hidden = container.querySelectorAll('[data-work-item]:not([hidden])').length === 0;
+    }
+
+    for (const group of groups) {
+      group.hidden = group.querySelectorAll('[data-work-item]:not([hidden])').length === 0;
+    }
+
+    if (announce && status) {
+      const activeButton = buttons.find((button) => button.dataset.filter === selected);
+      const label = activeButton?.firstChild?.textContent?.trim() ?? '全部';
+      status.textContent = `已筛选：${label}，共 ${visibleCount} 个作品`;
+    }
+  };
+
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const next = button.dataset.filter ?? 'all';
+      applyFilter(next, true);
+      const url = new URL(window.location.href);
+      if (next === 'all') url.searchParams.delete('kind');
+      else url.searchParams.set('kind', next);
+      window.history.replaceState(null, '', url);
+    });
+  }
+
+  const initialKind = new URLSearchParams(window.location.search).get('kind');
+  if (initialKind && validFilters.has(initialKind)) {
+    applyFilter(initialKind, false);
+  }
+</script>

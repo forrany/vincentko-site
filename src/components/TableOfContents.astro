@@ -1,0 +1,291 @@
+---
+/**
+ * Article table of contents, built from `render()` headings (h2/h3; nothing
+ * below two entries).
+ *
+ * - `aside`: sticky list in the right margin on wide screens, with the
+ *   current section marked by the brand's accent rule.
+ * - `inline`: a collapsible `<details>` above the body on narrower screens.
+ *
+ * One scroll-spy script serves both; each variant hides itself at the other's
+ * breakpoint, so only one is ever in the accessibility tree.
+ */
+import type { MarkdownHeading } from 'astro';
+import { buildToc, nestToc } from '../lib/toc';
+
+interface Props {
+  headings: MarkdownHeading[];
+  variant: 'aside' | 'inline';
+}
+
+const { headings, variant } = Astro.props;
+const items = buildToc(headings);
+const tree = nestToc(items);
+const titleId = `toc-title-${variant}`;
+---
+
+{
+  tree.length > 0 && variant === 'aside' && (
+    <nav class="toc toc-aside" aria-labelledby={titleId} data-toc>
+      <p id={titleId} class="toc-title">
+        目录
+      </p>
+      <ol class="toc-list">
+        {tree.map((node) => (
+          <li>
+            <a href={`#${node.slug}`} class="toc-link" data-toc-id={node.slug}>
+              {node.text}
+            </a>
+            {node.children.length > 0 && (
+              <ol class="toc-sublist">
+                {node.children.map((child) => (
+                  <li>
+                    <a href={`#${child.slug}`} class="toc-link toc-link-sub" data-toc-id={child.slug}>
+                      {child.text}
+                    </a>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  )
+}
+
+{
+  tree.length > 0 && variant === 'inline' && (
+    <details class="toc toc-inline not-prose" data-toc data-toc-inline>
+      <summary class="toc-summary">
+        <span id={titleId}>目录</span>
+        <span class="toc-count">{items.length} 节</span>
+      </summary>
+      <nav aria-labelledby={titleId}>
+        <ol class="toc-list">
+          {tree.map((node) => (
+            <li>
+              <a href={`#${node.slug}`} class="toc-link" data-toc-id={node.slug}>
+                {node.text}
+              </a>
+              {node.children.length > 0 && (
+                <ol class="toc-sublist">
+                  {node.children.map((child) => (
+                    <li>
+                      <a href={`#${child.slug}`} class="toc-link toc-link-sub" data-toc-id={child.slug}>
+                        {child.text}
+                      </a>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </li>
+          ))}
+        </ol>
+      </nav>
+    </details>
+  )
+}
+
+<style>
+  .toc-title {
+    margin-bottom: 0.75rem;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    letter-spacing: 0.06em;
+  }
+
+  .toc-list {
+    border-left: 1px solid var(--line);
+  }
+
+  .toc-link {
+    display: block;
+    margin-left: -1px;
+    padding: 0.3125rem 0 0.3125rem 0.9375rem;
+    border-left: 1px solid transparent;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    transition:
+      color var(--duration-fast) ease-out,
+      border-color var(--duration-fast) ease-out;
+  }
+
+  .toc-link-sub {
+    padding-left: 1.75rem;
+  }
+
+  .toc-link:hover {
+    color: var(--ink-1);
+  }
+
+  .toc-link[aria-current] {
+    border-left-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* ---------------------------------------------------------------- aside */
+
+  .toc-aside {
+    display: none;
+  }
+
+  @media (width >= 75rem) {
+    .toc-aside {
+      position: sticky;
+      top: calc(var(--header-height) + 2.5rem);
+      display: block;
+      max-height: calc(100dvh - var(--header-height) - 5rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+
+    .toc-inline {
+      display: none;
+    }
+  }
+
+  /* --------------------------------------------------------------- inline */
+
+  .toc-inline {
+    margin-bottom: 2.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background-color: var(--surface);
+  }
+
+  .toc-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.875rem;
+    padding: 0.625rem 1rem;
+    border-radius: inherit;
+    color: var(--ink-1);
+    font-size: 0.875rem;
+    font-weight: 500;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .toc-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .toc-count {
+    margin-right: auto;
+    color: var(--ink-3);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Chevron drawn with borders; turns to point up when open. */
+  .toc-summary::after {
+    content: '';
+    width: 0.4375rem;
+    height: 0.4375rem;
+    margin-right: 0.25rem;
+    border-right: 1.5px solid var(--ink-3);
+    border-bottom: 1.5px solid var(--ink-3);
+    transform: translateY(-0.125rem) rotate(45deg);
+    transition: transform var(--duration-base) var(--ease-ink);
+  }
+
+  .toc-inline[open] .toc-summary::after {
+    transform: translateY(0.125rem) rotate(-135deg);
+  }
+
+  .toc-summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .toc-inline nav {
+    padding: 0.25rem 1rem 1rem;
+  }
+
+  .toc-inline .toc-link {
+    padding-block: 0.4375rem;
+    font-size: 0.875rem;
+  }
+</style>
+
+<script>
+  /*
+   * Scroll spy: the current section is the last heading whose top has passed
+   * just below the sticky header. Before the first heading nothing is marked;
+   * at the very bottom of the page the last heading wins.
+   */
+  const navs = [...document.querySelectorAll<HTMLElement>('[data-toc]')];
+  const links = navs.flatMap((nav) => [...nav.querySelectorAll<HTMLAnchorElement>('a[data-toc-id]')]);
+  const ids = [...new Set(links.map((link) => link.dataset.tocId ?? ''))];
+  const headings = ids
+    .map((id) => document.getElementById(id))
+    .filter((heading): heading is HTMLElement => heading !== null);
+
+  if (headings.length > 0) {
+    let current: string | undefined;
+    let frame = 0;
+
+    const headerOffset = () => {
+      const header = document.querySelector<HTMLElement>('[data-site-header]');
+      return (header?.getBoundingClientRect().height ?? 56) + 24;
+    };
+
+    /* Keeps the marked entry visible inside a long, scrollable aside list. */
+    const reveal = (link: HTMLAnchorElement) => {
+      const box = link.closest<HTMLElement>('.toc-aside');
+      if (!box || box.scrollHeight <= box.clientHeight) return;
+      const top = link.offsetTop;
+      if (top < box.scrollTop || top + link.offsetHeight > box.scrollTop + box.clientHeight) {
+        box.scrollTop = Math.max(0, top - box.clientHeight / 3);
+      }
+    };
+
+    const update = () => {
+      frame = 0;
+      const offset = headerOffset();
+      let active: string | undefined;
+      for (const heading of headings) {
+        if (heading.getBoundingClientRect().top - offset > 0) break;
+        active = heading.id;
+      }
+      const root = document.documentElement;
+      if (active && window.innerHeight + window.scrollY >= root.scrollHeight - 2) {
+        active = headings.at(-1)?.id;
+      }
+      if (active === current) return;
+      current = active;
+      for (const link of links) {
+        const on = link.dataset.tocId === active;
+        if (on) {
+          link.setAttribute('aria-current', 'true');
+          reveal(link);
+        } else {
+          link.removeAttribute('aria-current');
+        }
+      }
+    };
+
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule, { passive: true });
+    update();
+
+    /*
+     * Close the inline list before the browser jumps, so the jump lands on the
+     * heading instead of a list-height above it.
+     */
+    document.querySelectorAll<HTMLDetailsElement>('details[data-toc-inline]').forEach((details) => {
+      details.addEventListener('click', (event) => {
+        if (event.target instanceof Element && event.target.closest('a[data-toc-id]')) details.open = false;
+      });
+    });
+  }
+</script>

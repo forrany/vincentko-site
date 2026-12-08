@@ -1,5 +1,6 @@
 import type { RSSFeedItem } from '@astrojs/rss';
 import type { PostFrontmatter, WorkFrontmatter } from './schemas';
+import { formatIsoDate } from './text';
 
 type WorkData = { data: WorkFrontmatter };
 type PostData = { data: PostFrontmatter };
@@ -93,4 +94,153 @@ export function buildRssItems(posts: readonly PostData[], siteUrl: string | URL)
     pubDate: data.publishedAt,
     ...(data.summary ? { description: data.summary } : {}),
   }));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Works: filter kinds                                                         */
+/* -------------------------------------------------------------------------- */
+
+/** The three /works filters. Open source comes from `group`; the rest from `kind`. */
+export type WorkKind = 'product' | 'open-source' | 'fde';
+
+/** Filter order and labels, as shown on /works. */
+export const WORK_KINDS: readonly { kind: WorkKind; label: string }[] = [
+  { kind: 'product', label: '独立产品' },
+  { kind: 'open-source', label: '开源项目' },
+  { kind: 'fde', label: '商业交付' },
+];
+
+export function getWorkKind(data: Pick<WorkFrontmatter, 'group' | 'kind'>): WorkKind {
+  if (data.group === 'open-source') return 'open-source';
+  return data.kind === 'fde' ? 'fde' : 'product';
+}
+
+export function getWorkKindLabel(kind: WorkKind): string {
+  return WORK_KINDS.find((entry) => entry.kind === kind)?.label ?? kind;
+}
+
+/** All works in featured order, featured ones first (Weaver leads). */
+export function sortWorks<T extends WorkData>(works: readonly T[]): T[] {
+  return [...works].sort(
+    (a, b) =>
+      Number(b.data.featured) - Number(a.data.featured) ||
+      byFeaturedOrder(a, b) ||
+      b.data.publishedAt.getTime() - a.data.publishedAt.getTime()
+  );
+}
+
+export function findWork<T extends WorkData>(works: readonly T[], slug: string | undefined): T | undefined {
+  return slug ? works.find(({ data }) => data.slug === slug) : undefined;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Posts: chronology                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Published posts grouped by calendar year, newest first. Years follow the
+ * Asia/Shanghai dates the pages display, so a post never sits under one year
+ * while showing a date from the next.
+ */
+export function groupPostsByYear<T extends PostData>(posts: readonly T[]): { year: number; posts: T[] }[] {
+  const years = new Map<number, T[]>();
+  for (const post of getRecentPosts(posts)) {
+    const year = Number((formatIsoDate(post.data.publishedAt) ?? '').slice(0, 4));
+    let entries = years.get(year);
+    if (!entries) years.set(year, (entries = []));
+    entries.push(post);
+  }
+  return Array.from(years, ([year, entries]) => ({ year, posts: entries }));
+}
+
+/**
+ * Chronological neighbours of a published post: `previous` is the next older
+ * post, `next` the next newer one. Drafts are skipped; unknown slugs get neither.
+ */
+export function getAdjacentPosts<T extends PostData>(
+  posts: readonly T[],
+  slug: string
+): { previous?: T; next?: T } {
+  const published = getRecentPosts(posts);
+  const index = published.findIndex(({ data }) => data.slug === slug);
+  if (index < 0) return {};
+  const next = published[index - 1];
+  const previous = published[index + 1];
+  return { ...(previous ? { previous } : {}), ...(next ? { next } : {}) };
+}
+
+/** Serial number of every published post, counting from the oldest (1). */
+export function getPostSerials(posts: readonly PostData[]): Map<string, number> {
+  const published = getRecentPosts(posts);
+  return new Map(published.map(({ data }, index) => [data.slug, published.length - index]));
+}
+
+/* -------------------------------------------------------------------------- */
+/* Tags & categories                                                           */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * URL segment for a tag or category. The label itself is kept, Chinese and
+ * case included, so `/tags/前端开发` and `/tags/Node.js` read naturally once
+ * decoded. Whitespace and characters that cannot live inside a single path
+ * segment or a portable file name fold into `-`; `#` and `%` are spelled out
+ * so `C#` does not collapse into `C`.
+ */
+export function termSlug(label: string): string {
+  const slug = label
+    .normalize('NFC')
+    .trim()
+    .replace(/#/g, '-sharp')
+    .replace(/%/g, '-percent')
+    .replace(/[\s/\\?:*"<>|\u0000-\u001f\u007f]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-|-$/g, '');
+  if (!slug) return '-';
+  // `.` and `..` would resolve to the parent directory.
+  return /^\.+$/.test(slug) ? slug.replace(/\./g, '-') : slug;
+}
+
+export const tagPath = (label: string) => `/tags/${encodeURIComponent(termSlug(label))}`;
+export const categoryPath = (label: string) => `/categories/${encodeURIComponent(termSlug(label))}`;
+
+export interface TermEntry<T> {
+  /** Display label (the most used spelling when several fold to one slug). */
+  name: string;
+  slug: string;
+  count: number;
+  /** Published posts carrying the term, newest first. */
+  posts: T[];
+}
+
+function buildTermIndex<T extends PostData>(
+  posts: readonly T[],
+  getLabels: (data: PostFrontmatter) => readonly string[]
+): TermEntry<T>[] {
+  const terms = new Map<string, { spellings: Map<string, number>; posts: T[] }>();
+  for (const post of getRecentPosts(posts)) {
+    const seen = new Set<string>();
+    for (const label of getLabels(post.data)) {
+      const slug = termSlug(label);
+      if (seen.has(slug)) continue;
+      seen.add(slug);
+      let term = terms.get(slug);
+      if (!term) terms.set(slug, (term = { spellings: new Map(), posts: [] }));
+      term.spellings.set(label, (term.spellings.get(label) ?? 0) + 1);
+      term.posts.push(post);
+    }
+  }
+  return Array.from(terms, ([slug, { spellings, posts: entries }]) => {
+    const [name = slug] = [...spellings].sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b, 'zh'))[0] ?? [];
+    return { name, slug, count: entries.length, posts: entries };
+  }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh'));
+}
+
+/** Every tag used by published posts, most used first. */
+export function getTagIndex<T extends PostData>(posts: readonly T[]): TermEntry<T>[] {
+  return buildTermIndex(posts, (data) => data.tags);
+}
+
+/** Every category used by published posts, most used first. */
+export function getCategoryIndex<T extends PostData>(posts: readonly T[]): TermEntry<T>[] {
+  return buildTermIndex(posts, (data) => (data.category ? [data.category] : []));
 }

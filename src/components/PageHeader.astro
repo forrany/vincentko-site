@@ -1,0 +1,77 @@
+---
+/**
+ * Editorial header for index pages: optional context line, book-serif title,
+ * one-paragraph description, and a default slot for actions or meta.
+ */
+interface Props {
+  title: string;
+  description?: string;
+  /** Context above the title, e.g. 「标签」 on a tag page. */
+  eyebrow?: string;
+  /** `lang` for the title when it is not Chinese (a tag such as `JavaScript`). */
+  titleLang?: string;
+}
+
+const { title, description, eyebrow, titleLang } = Astro.props;
+---
+
+<header class="page-header container-shell">
+  <slot name="before" />
+  {eyebrow && <p class="page-eyebrow">{eyebrow}</p>}
+  <h1 class="page-title" lang={titleLang}>{title}</h1>
+  {description && <p class="page-description">{description}</p>}
+  {Astro.slots.has('default') && <div class="page-extra"><slot /></div>}
+</header>
+
+<style>
+  .page-header {
+    padding-top: clamp(2.75rem, 7vw, 5rem);
+    padding-bottom: clamp(2rem, 4vw, 2.75rem);
+  }
+
+  /* The brand's accent rule, repeated once as a quiet marker of context. */
+  .page-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 0.875rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+    letter-spacing: 0.06em;
+  }
+
+  .page-eyebrow::before {
+    content: '';
+    width: 1px;
+    height: 0.95em;
+    background-color: var(--accent);
+  }
+
+  .page-title {
+    color: var(--ink-1);
+    font-family: var(--font-serif);
+    font-size: clamp(2.125rem, 1.55rem + 2.2vw, 3rem);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    overflow-wrap: anywhere;
+  }
+
+  .page-description {
+    max-width: 38em;
+    margin-top: 1rem;
+    color: var(--ink-2);
+    font-size: 1rem;
+    line-height: 1.8;
+  }
+
+  @media (width >= 40rem) {
+    .page-description {
+      font-size: 1.0625rem;
+    }
+  }
+
+  .page-extra {
+    margin-top: 1.75rem;
+  }
+</style>

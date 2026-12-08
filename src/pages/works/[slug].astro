@@ -1,0 +1,331 @@
+---
+import { render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Icon from '../../components/Icon.astro';
+import PostListItem from '../../components/PostListItem.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { getPostsForWork, getSerials, getWorks, type WorkEntry } from '../../lib/collections';
+import { getWorkKind, getWorkKindLabel } from '../../lib/content';
+import { isExternalUrl } from '../../lib/markdown';
+import { formatIsoDate } from '../../lib/text';
+import '../../styles/lightbox.css';
+
+export async function getStaticPaths() {
+  const works = await getWorks();
+  return works.map((work) => ({
+    params: { slug: work.data.slug },
+    props: { work },
+  }));
+}
+
+interface Props {
+  work: WorkEntry;
+}
+
+const { work } = Astro.props;
+const { data } = work;
+const kind = getWorkKind(data);
+const closed = kind === 'fde';
+const cover = closed ? undefined : data.cover;
+const coverExternal = cover ? isExternalUrl(cover) : false;
+
+const [{ Content }, relatedPosts, serials] = await Promise.all([
+  render(work),
+  getPostsForWork(data.slug),
+  getSerials(),
+]);
+
+const publishedDate = formatIsoDate(data.publishedAt);
+---
+
+<BaseLayout title={data.title} description={data.tagline} ogImage={cover}>
+  <article class="work-detail container-prose">
+    <nav class="breadcrumb" aria-label="面包屑">
+      <a href="/works" class="link-underline">作品</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span aria-current="page">{data.title}</span>
+    </nav>
+
+    <header class="work-head" data-kind={kind}>
+      <div class="work-meta-row">
+        <span class="work-badge">
+          {closed && <Icon name="lock" size={13} />}
+          {data.statusBadge}
+        </span>
+        <span class="work-meta-sep" aria-hidden="true"></span>
+        <span class="work-meta-text">{getWorkKindLabel(kind)}</span>
+        {
+          publishedDate && (
+            <>
+              <span class="work-meta-sep" aria-hidden="true" />
+              <time datetime={data.publishedAt.toISOString()} class="work-meta-text">
+                {publishedDate}
+              </time>
+            </>
+          )
+        }
+      </div>
+
+      <h1 class="work-title">{data.title}</h1>
+      <p class="work-tagline">{data.tagline}</p>
+
+      {
+        data.links.length > 0 && (
+          <div class="work-links">
+            {data.links.map((link) => {
+              const external = isExternalUrl(link.url);
+              return (
+                <a
+                  href={link.url}
+                  class={link.primary ? 'btn btn-primary' : 'btn btn-secondary'}
+                  {...(external ? { target: '_blank', rel: 'noopener' } : {})}
+                >
+                  {link.label}
+                  {external && (
+                    <>
+                      <Icon name="arrow-up-right" size={15} />
+                      <span class="sr-only">（在新标签页打开）</span>
+                    </>
+                  )}
+                </a>
+              );
+            })}
+          </div>
+        )
+      }
+
+      {
+        data.techStack.length > 0 && (
+          <ul class="work-stack" aria-label="技术栈">
+            {data.techStack.map((tech) => (
+              <li>{tech}</li>
+            ))}
+          </ul>
+        )
+      }
+    </header>
+
+    {
+      cover && (
+        <figure class="work-plate">
+          <img
+            src={cover}
+            alt={`${data.title} 界面预览`}
+            width="1280"
+            height="800"
+            loading="eager"
+            fetchpriority="high"
+            decoding="async"
+            referrerpolicy={coverExternal ? 'no-referrer' : undefined}
+          />
+        </figure>
+      )
+    }
+
+    <div class="prose work-prose" data-work-prose>
+      <Content />
+    </div>
+
+    <p class="sr-only" role="status" data-copy-status></p>
+
+    {
+      relatedPosts.length > 0 && (
+        <section class="work-related" aria-labelledby="work-related-posts">
+          <SectionHeading id="work-related-posts" title="相关文章" description={`关于 ${data.title} 的工程记录与复盘`} />
+          <ol>
+            {relatedPosts.map((post) => (
+              <PostListItem post={post} serial={serials.get(post.data.slug)} headingLevel={3} />
+            ))}
+          </ol>
+        </section>
+      )
+    }
+
+    <footer class="work-foot">
+      <a href="/works" class="back-link link-underline">
+        <Icon name="arrow-left" size={15} />
+        返回全部作品
+      </a>
+    </footer>
+  </article>
+</BaseLayout>
+
+<style>
+  .work-detail {
+    padding-top: clamp(2.25rem, 6vw, 4rem);
+  }
+
+  .breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+  }
+
+  .breadcrumb a {
+    color: var(--ink-2);
+  }
+
+  .breadcrumb a:hover {
+    color: var(--ink-1);
+  }
+
+  .breadcrumb-sep {
+    color: var(--line-strong);
+  }
+
+  .work-head {
+    padding-bottom: 2rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .work-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 1rem;
+  }
+
+  .work-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.1875rem 0.625rem;
+    border-radius: 999px;
+    background-color: var(--accent-soft);
+    color: var(--accent);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.02em;
+  }
+
+  [data-kind='fde'] .work-badge {
+    padding-inline: 0.5625rem 0.625rem;
+    background-color: var(--surface-muted);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--ink-2);
+  }
+
+  .work-meta-sep {
+    width: 1px;
+    height: 0.8em;
+    background-color: var(--line-strong);
+  }
+
+  .work-meta-text {
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+  }
+
+  .work-title {
+    color: var(--ink-1);
+    font-family: var(--font-serif);
+    font-size: clamp(2rem, 1.5rem + 2vw, 2.875rem);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+  }
+
+  .work-tagline {
+    margin-top: 0.875rem;
+    color: var(--ink-2);
+    font-size: 1.0625rem;
+    line-height: 1.75;
+  }
+
+  .work-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem;
+    margin-top: 1.5rem;
+  }
+
+  .work-stack {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-top: 1.375rem;
+  }
+
+  .work-stack li {
+    padding: 0.125rem 0.5625rem;
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    background-color: var(--surface);
+    color: var(--ink-2);
+    font-size: 0.75rem;
+    line-height: 1.6;
+  }
+
+  .work-plate {
+    margin-top: 2rem;
+    padding: clamp(0.75rem, 2.2vw, 1.5rem);
+    border: 1px solid var(--line);
+    border-radius: 1.125rem;
+    background-color: var(--surface-muted);
+  }
+
+  .work-plate img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 0.625rem;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 18px 40px -28px rgb(34 33 30 / 0.35);
+  }
+
+  :global(html.dark) .work-plate img {
+    filter: brightness(0.92);
+    box-shadow:
+      0 0 0 1px var(--line-strong),
+      0 18px 40px -24px rgb(0 0 0 / 0.6);
+  }
+
+  .work-prose {
+    margin-top: 2.25rem;
+  }
+
+  .work-related {
+    margin-top: clamp(3rem, 7vw, 4.5rem);
+    padding-top: 2rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .work-foot {
+    margin-top: clamp(2.5rem, 6vw, 3.75rem);
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4375rem;
+    padding-block: 0.25rem;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .back-link:hover {
+    color: var(--ink-1);
+  }
+</style>
+
+<script>
+  import { enhanceCodeBlocks } from '../../lib/code-copy';
+  import { enhanceZoomableImages } from '../../lib/lightbox';
+
+  const root = document.querySelector<HTMLElement>('[data-work-prose]');
+  const announcer = document.querySelector<HTMLElement>('[data-copy-status]');
+  if (root) {
+    enhanceCodeBlocks(root, announcer);
+    enhanceZoomableImages(root);
+  }
+</script>

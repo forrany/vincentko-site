@@ -1,0 +1,410 @@
+/* Blinko musings feed (MusingsFeed.tsx). Colours come from the theme tokens. */
+
+.musings {
+  --musing-time-width: 6.5rem;
+}
+
+/* ------------------------------------------------------------ notes, banner */
+
+.musings-note {
+  padding: 1.25rem 1.375rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 0.875rem;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+  line-height: 1.8;
+}
+
+.musings-note a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-line);
+  text-underline-offset: 0.2em;
+}
+
+.musings-note-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  border-style: solid;
+  background-color: var(--surface);
+}
+
+.musings-retry {
+  flex: none;
+  min-height: 2.25rem;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 0.5rem;
+  color: var(--ink-1);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition:
+    border-color var(--duration-fast) ease-out,
+    background-color var(--duration-fast) ease-out;
+}
+
+@media (hover: hover) {
+  .musings-retry:hover {
+    border-color: var(--ink-3);
+    background-color: var(--surface-muted);
+  }
+}
+
+.musings-banner {
+  margin-bottom: 1.25rem;
+  padding: 0.625rem 0.875rem;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background-color: var(--accent-soft);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.7;
+}
+
+/* ------------------------------------------------------------- tag filter */
+
+.musings-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1.75rem;
+}
+
+.musings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background-color: var(--surface);
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  transition:
+    border-color var(--duration-fast) ease-out,
+    color var(--duration-fast) ease-out,
+    background-color var(--duration-fast) ease-out;
+}
+
+.musings-chip-count {
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .musings-chip:hover {
+    border-color: var(--line-strong);
+    color: var(--ink-1);
+  }
+}
+
+.musings-chip[aria-pressed='true'] {
+  border-color: transparent;
+  background-color: var(--ink-1);
+  color: var(--paper);
+}
+
+.musings-chip[aria-pressed='true'] .musings-chip-count {
+  color: inherit;
+  opacity: 0.72;
+}
+
+/* ------------------------------------------------------------------ list */
+
+.musing {
+  padding-block: 1.375rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.musing:first-child {
+  border-top: 1px solid var(--line);
+}
+
+.musing-article {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.musing-time {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+
+.musing-time time {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.5rem;
+}
+
+.musing-date {
+  color: var(--ink-2);
+}
+
+.musing-content {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+}
+
+@media (width >= 48rem) {
+  .musings[data-variant='full'] .musing-article {
+    grid-template-columns: var(--musing-time-width) minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+
+  .musings[data-variant='full'] .musing-time {
+    padding-top: 0.25rem;
+  }
+
+  .musings[data-variant='full'] .musing-time time {
+    flex-direction: column;
+  }
+}
+
+/* ------------------------------------------------------------------ body */
+
+.musing-body {
+  color: var(--ink-body);
+  font-size: 0.9375rem;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+@media (width >= 40rem) {
+  .musings[data-variant='full'] .musing-body {
+    font-size: 1rem;
+  }
+}
+
+.musing-body > * + * {
+  margin-top: 0.7em;
+}
+
+.musing-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-line);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+.musing-body a:hover {
+  text-decoration-color: currentColor;
+}
+
+.musing-body strong {
+  color: var(--ink-1);
+  font-weight: 600;
+}
+
+.musing-body :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 0.3125rem;
+  background-color: var(--surface-muted);
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+}
+
+.musing-body pre {
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  background-color: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.7;
+}
+
+.musing-body ul,
+.musing-body ol {
+  padding-inline-start: 1.375em;
+}
+
+.musing-body ul {
+  list-style: disc;
+}
+
+.musing-body ol {
+  list-style: decimal;
+}
+
+.musing-body li::marker {
+  color: var(--ink-3);
+}
+
+.musing-body blockquote {
+  padding-inline-start: 0.875em;
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--ink-2);
+}
+
+/* ---------------------------------------------------------------- images */
+
+.musing-images {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.375rem;
+  max-width: 30rem;
+}
+
+.musing-images[data-count='1'] {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 24rem;
+}
+
+.musing-images[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.musing-image {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 0.5rem;
+  background-color: var(--surface-muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: zoom-in;
+}
+
+.musing-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.musing-images[data-count='1'] .musing-image img {
+  height: auto;
+  max-height: 20rem;
+  aspect-ratio: auto;
+}
+
+.musing-images[data-count='2'] .musing-image img {
+  aspect-ratio: 4 / 3;
+}
+
+:root.dark .musing-image img {
+  filter: brightness(0.9);
+}
+
+.musing-image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.musing-image-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background-color: rgb(34 33 30 / 0.5);
+  color: #ffffff;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ tags */
+
+.musing-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.875rem;
+}
+
+.musing-tag {
+  padding-block: 0.125rem;
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  transition: color var(--duration-fast) ease-out;
+}
+
+button.musing-tag:hover,
+.musing-tag[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+/* ------------------------------------------------------------- load more */
+
+.musings-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 2rem;
+}
+
+.musings-more-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.musings-more .btn[disabled] {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+/* --------------------------------------------------------------- compact */
+
+.musings[data-variant='compact'] .musing {
+  padding-block: 1rem;
+}
+
+.musings[data-variant='compact'] .musing:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.musings[data-variant='compact'] .musing-body {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+}
+
+.musings[data-variant='compact'] .musing-images {
+  max-width: 15rem;
+}
+
+.musings[data-variant='compact'] .musing-images[data-count='1'] .musing-image img {
+  max-height: 10rem;
+}
+
+/* -------------------------------------------------------------- skeleton */
+
+.musing-skeleton .musing-content {
+  gap: 0.625rem;
+}
+
+.skeleton-line {
+  display: block;
+  height: 0.75rem;
+  border-radius: 999px;
+  background-color: var(--surface-muted);
+  animation: musing-pulse 1.8s ease-in-out infinite;
+}
+
+.musing-time .skeleton-line {
+  margin-top: 0.25rem;
+}
+
+@keyframes musing-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}

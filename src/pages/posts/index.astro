@@ -1,0 +1,291 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Icon from '../../components/Icon.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import PostListItem from '../../components/PostListItem.astro';
+import {
+  getCategories,
+  getPublishedPosts,
+  getSerials,
+  getTags,
+} from '../../lib/collections';
+import { categoryPath, tagPath } from '../../lib/content';
+import { SITE } from '../../lib/site';
+
+const [posts, serials, categories, tags] = await Promise.all([
+  getPublishedPosts(),
+  getSerials(),
+  getCategories(),
+  getTags(),
+]);
+
+const topTags = tags.slice(0, 12);
+---
+
+<BaseLayout
+  title="文章"
+  description={`Vincent Ko 的 ${posts.length} 篇公开文章与工程笔记，涵盖前端、Node.js、工具折腾与实践记录。`}
+>
+  <PageHeader
+    title="文章"
+    description={`共 ${posts.length} 篇公开长文与工程笔记，按发布时间倒序排列。`}
+  >
+    <div class="posts-tools">
+      <button
+        type="button"
+        class="posts-search-btn"
+        data-search-trigger
+        aria-haspopup="dialog"
+        aria-keyshortcuts="Meta+K Control+K"
+      >
+        <Icon name="search" size={15} />
+        <span>搜索文章与作品</span>
+        <kbd class="posts-kbd" data-kbd-mac>⌘K</kbd>
+        <kbd class="posts-kbd" data-kbd-other>Ctrl K</kbd>
+      </button>
+
+      <nav class="posts-subnav" aria-label="文章索引入口">
+        <a href="/timeline" class="posts-subnav-link link-underline">归档时间线</a>
+        <a href="/categories" class="posts-subnav-link link-underline">
+          分类（{categories.length}）
+        </a>
+        <a href="/tags" class="posts-subnav-link link-underline">标签（{tags.length}）</a>
+        <a href={SITE.rss} type="application/rss+xml" class="posts-subnav-link link-underline">
+          <Icon name="rss" size={14} />
+          RSS
+        </a>
+      </nav>
+    </div>
+  </PageHeader>
+
+  <section class="container-shell posts-taxonomy" aria-label="按分类或标签浏览">
+    {
+      categories.length > 0 && (
+        <div class="taxonomy-row">
+          <span class="taxonomy-label">分类</span>
+          <ul class="taxonomy-chips">
+            <li>
+              <a href="/posts" class="tax-chip" aria-current="page">
+                全部
+                <span class="tax-count">{posts.length}</span>
+              </a>
+            </li>
+            {categories.map((cat) => (
+              <li>
+                <a href={categoryPath(cat.name)} class="tax-chip">
+                  {cat.name}
+                  <span class="tax-count">{cat.count}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )
+    }
+
+    {
+      topTags.length > 0 && (
+        <div class="taxonomy-row">
+          <span class="taxonomy-label">标签</span>
+          <ul class="taxonomy-tags">
+            {topTags.map((tag) => (
+              <li>
+                <a href={tagPath(tag.name)} class="tax-tag">
+                  #{tag.name}
+                  <span class="tax-tag-count">{tag.count}</span>
+                </a>
+              </li>
+            ))}
+            {tags.length > topTags.length && (
+              <li>
+                <a href="/tags" class="tax-tag tax-tag-more link-underline">
+                  全部 {tags.length} 个标签 →
+                </a>
+              </li>
+            )}
+          </ul>
+        </div>
+      )
+    }
+  </section>
+
+  <section class="container-shell posts-section" aria-label="文章列表">
+    <ol>
+      {
+        posts.map((post) => (
+          <PostListItem post={post} serial={serials.get(post.data.slug)} headingLevel={2} />
+        ))
+      }
+    </ol>
+  </section>
+</BaseLayout>
+
+<style>
+  .posts-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.875rem 1.5rem;
+  }
+
+  .posts-search-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.375rem;
+    padding: 0 0.75rem 0 0.875rem;
+    border: 1px solid var(--line);
+    border-radius: 0.625rem;
+    background-color: var(--surface);
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    cursor: pointer;
+    transition:
+      border-color var(--duration-fast) ease-out,
+      color var(--duration-fast) ease-out;
+  }
+
+  @media (hover: hover) {
+    .posts-search-btn:hover {
+      border-color: var(--line-strong);
+      color: var(--ink-1);
+    }
+  }
+
+  .posts-kbd {
+    margin-left: 0.25rem;
+  }
+
+  [data-kbd-other],
+  :global(html[data-platform='other']) [data-kbd-mac] {
+    display: none;
+  }
+
+  :global(html[data-platform='other']) [data-kbd-other] {
+    display: inline-flex;
+  }
+
+  .posts-subnav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 1.125rem;
+    font-size: 0.875rem;
+  }
+
+  .posts-subnav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    padding-block: 0.25rem;
+    color: var(--ink-2);
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .posts-subnav-link:hover {
+    color: var(--ink-1);
+  }
+
+  /* --------------------------------------------------------------- taxonomy */
+
+  .posts-taxonomy {
+    display: grid;
+    gap: 0.875rem;
+    margin-bottom: 2rem;
+  }
+
+  .taxonomy-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem 0.875rem;
+  }
+
+  .taxonomy-label {
+    flex: none;
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    letter-spacing: 0.06em;
+  }
+
+  .taxonomy-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4375rem;
+  }
+
+  .tax-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-height: 2rem;
+    padding-inline: 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    transition:
+      border-color var(--duration-fast) ease-out,
+      color var(--duration-fast) ease-out;
+  }
+
+  @media (hover: hover) {
+    .tax-chip:hover {
+      border-color: var(--line-strong);
+      color: var(--ink-1);
+    }
+  }
+
+  .tax-chip[aria-current='page'] {
+    border-color: transparent;
+    background-color: var(--ink-1);
+    color: var(--paper);
+  }
+
+  .tax-count {
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tax-chip[aria-current='page'] .tax-count {
+    color: inherit;
+    opacity: 0.72;
+  }
+
+  .taxonomy-tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.875rem;
+  }
+
+  .tax-tag {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    padding-block: 0.125rem;
+    color: var(--ink-2);
+    font-size: 0.8125rem;
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .tax-tag:hover {
+    color: var(--accent);
+  }
+
+  .tax-tag-count {
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tax-tag-more {
+    color: var(--ink-3);
+  }
+
+  .tax-tag-more:hover {
+    color: var(--ink-1);
+  }
+</style>

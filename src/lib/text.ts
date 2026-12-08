@@ -159,3 +159,53 @@ export function formatIsoDate(date: Date, timeZone: string = SITE_TIME_ZONE): st
   const parts = Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+
+/** Han, kana and hangul: read character by character rather than word by word. */
+const CJK_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’_-]*/gu;
+
+export interface ReadingSpeed {
+  /** CJK characters per minute. */
+  charactersPerMinute?: number;
+  /** Space-separated words per minute. */
+  wordsPerMinute?: number;
+}
+
+/**
+ * Whole minutes to read a Markdown body (at least 1). CJK characters and Latin
+ * words are counted separately so mixed Chinese/English text is not undercounted;
+ * fenced code is skipped, as readers skim it.
+ */
+export function estimateReadingMinutes(
+  markdown: string,
+  { charactersPerMinute = 400, wordsPerMinute = 220 }: ReadingSpeed = {}
+): number {
+  const text = markdownToPlainText(markdown);
+  const characters = text.match(CJK_CHARACTER)?.length ?? 0;
+  const words = text.replace(CJK_CHARACTER, ' ').match(WORD)?.length ?? 0;
+  return Math.max(1, Math.ceil(characters / charactersPerMinute + words / wordsPerMinute));
+}
+
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** Formats a timestamp as `YYYY-MM-DD HH:mm` (24-hour) in the given time zone. */
+export function formatIsoDateTime(date: Date, timeZone: string = SITE_TIME_ZONE): string | undefined {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return undefined;
+
+  let formatter = dateTimeFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    dateTimeFormatters.set(timeZone, formatter);
+  }
+
+  const parts = Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
+}

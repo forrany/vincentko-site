@@ -53,6 +53,11 @@ export const workFrontmatterSchema = z.object({
   slug: slugSchema,
   tagline: z.string().min(1),
   group: z.enum(['product-fde', 'open-source']),
+  /**
+   * Splits the `product-fde` group for the /works filter: an independent product
+   * (default) or a closed-source FDE commercial delivery. Ignored for open source.
+   */
+  kind: z.enum(['product', 'fde']).optional(),
   statusBadge: z.string().min(1),
   featured: z.boolean(),
   featuredOrder: z.number().int(),

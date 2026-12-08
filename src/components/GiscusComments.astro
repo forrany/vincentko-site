@@ -1,0 +1,179 @@
+---
+/**
+ * Giscus comments under an article.
+ *
+ * Configured through PUBLIC_GISCUS_* build variables (see `src/lib/giscus.ts`).
+ * Without both IDs the section shows a short note with other ways to reply,
+ * rather than an iframe that could only render an error.
+ *
+ * When configured, the Giscus client loads only once the section nears the
+ * viewport, starts in the current site theme, and follows later
+ * `theme-change` events by messaging the iframe.
+ */
+import { SITE } from '../lib/site';
+import { giscusScriptAttributes, resolveGiscusSetup } from '../lib/giscus';
+
+interface Props {
+  /** Stable discussion key, e.g. `archives/<slug>`. */
+  term: string;
+  lang?: 'zh' | 'en';
+}
+
+const { term, lang = 'zh' } = Astro.props;
+const setup = resolveGiscusSetup(import.meta.env);
+const attributes = setup.enabled
+  ? giscusScriptAttributes(setup.config, { term, theme: 'light', lang })
+  : undefined;
+---
+
+<section class="comments not-prose" aria-labelledby="comments-title">
+  <h2 id="comments-title" class="comments-title">评论</h2>
+  {
+    attributes ? (
+      <div class="giscus-host" data-giscus-host data-giscus-attributes={JSON.stringify(attributes)}>
+        <p class="comments-note" data-giscus-pending>
+          评论由 GitHub Discussions 提供，滚动到这里时加载。
+        </p>
+        <div class="giscus" />
+      </div>
+    ) : (
+      <p class="comments-note">
+        评论区还在接入 GitHub Discussions。想聊这篇文章，可以在
+        <a href={SITE.social.x.url} rel="me">X</a>
+        上找我，或者写邮件到
+        <a href={`mailto:${SITE.email}`}>{SITE.email}</a>。
+      </p>
+    )
+  }
+</section>
+
+<style>
+  .comments {
+    margin-top: clamp(3rem, 7vw, 4.5rem);
+    padding-top: 2rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .comments-title {
+    margin-bottom: 1rem;
+    color: var(--ink-1);
+    font-family: var(--font-serif);
+    font-size: 1.25rem;
+    font-weight: 600;
+  }
+
+  .comments-note {
+    color: var(--ink-2);
+    font-size: 0.9375rem;
+    line-height: 1.8;
+  }
+
+  .comments-note a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-decoration-color: var(--accent-line);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.2em;
+    overflow-wrap: anywhere;
+  }
+
+  .comments-note a:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .giscus-host :global(.giscus-frame) {
+    width: 100%;
+    color-scheme: normal;
+  }
+
+  .giscus-host:has(:global(.giscus-frame)) [data-giscus-pending] {
+    display: none;
+  }
+</style>
+
+<script>
+  import {
+    GISCUS_CLIENT_URL,
+    GISCUS_ORIGIN,
+    createGiscusThemeSync,
+    giscusThemeFor,
+    giscusThemeMessage,
+    type GiscusThemeSync,
+  } from '../lib/giscus';
+
+  const host = document.querySelector<HTMLElement>('[data-giscus-host]');
+
+  if (host) {
+    const currentTheme = () => giscusThemeFor(window.__theme?.get() ?? 'light');
+    let loaded = false;
+    let sync: GiscusThemeSync | undefined;
+
+    const bindIframeLoad = () => {
+      const attach = () => {
+        const frame = host.querySelector<HTMLIFrameElement>('iframe.giscus-frame');
+        if (!frame) return false;
+        frame.addEventListener('load', () => sync?.onIframeLoad());
+        return true;
+      };
+      if (attach() || !('MutationObserver' in window)) return;
+      const observer = new MutationObserver(() => {
+        if (attach()) observer.disconnect();
+      });
+      observer.observe(host, { childList: true, subtree: true });
+    };
+
+    const load = () => {
+      if (loaded) return;
+      loaded = true;
+      let attributes: Record<string, string>;
+      try {
+        attributes = JSON.parse(host.dataset.giscusAttributes ?? '{}');
+      } catch {
+        return;
+      }
+      const initialTheme = currentTheme();
+      sync = createGiscusThemeSync({
+        initialTheme,
+        getTheme: currentTheme,
+        postTheme: (theme) => {
+          const win = host.querySelector<HTMLIFrameElement>('iframe.giscus-frame')?.contentWindow;
+          if (!win) return false;
+          win.postMessage(giscusThemeMessage(theme), GISCUS_ORIGIN);
+          return true;
+        },
+      });
+      bindIframeLoad();
+
+      const script = document.createElement('script');
+      script.src = GISCUS_CLIENT_URL;
+      script.async = true;
+      script.crossOrigin = 'anonymous';
+      for (const [name, value] of Object.entries(attributes)) script.setAttribute(name, value);
+      script.setAttribute('data-theme', initialTheme);
+      host.append(script);
+    };
+
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            observer.disconnect();
+            load();
+          }
+        },
+        { rootMargin: '600px 0px' }
+      );
+      observer.observe(host);
+    } else {
+      load();
+    }
+
+    window.addEventListener('message', (event) => {
+      sync?.onWindowMessage(event.origin);
+    });
+
+    window.addEventListener('theme-change', () => {
+      sync?.onThemeChange();
+    });
+  }
+</script>

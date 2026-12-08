@@ -1,0 +1,190 @@
+---
+/**
+ * One row of a numbered reading list (home, /posts, tag and category pages).
+ *
+ * Serial numbers count from the oldest published post (No. 1), so a post keeps
+ * its number as new ones arrive. The whole row is clickable through the title
+ * link; the summary falls back to the start of the body.
+ */
+import type { CollectionEntry } from 'astro:content';
+import { formatIsoDate, markdownToPlainText, truncateText } from '../lib/text';
+
+interface Props {
+  post: CollectionEntry<'posts'>;
+  serial?: number;
+  headingLevel?: 2 | 3;
+  /** Hide the category when the list is already one category. */
+  showCategory?: boolean;
+  showSummary?: boolean;
+}
+
+const { post, serial, headingLevel = 3, showCategory = true, showSummary = true } = Astro.props;
+const { data } = post;
+const Heading = headingLevel === 2 ? 'h2' : 'h3';
+const date = formatIsoDate(data.publishedAt);
+const summary = showSummary
+  ? truncateText(data.summary ?? markdownToPlainText(post.body ?? ''), 120)
+  : '';
+const isEnglish = data.lang === 'en';
+---
+
+<li class="post-row" lang={isEnglish ? 'en' : undefined}>
+  {serial !== undefined && <span class="post-serial" aria-hidden="true">{String(serial).padStart(2, '0')}</span>}
+  <div class="post-main">
+    <Heading class="post-title">
+      <a href={`/archives/${data.slug}`} class="post-link">{data.title}</a>
+      {isEnglish && <span class="post-lang" title="English">EN</span>}
+    </Heading>
+    {summary && <p class="post-summary">{summary}</p>}
+  </div>
+  <p class="post-meta">
+    <time datetime={data.publishedAt.toISOString()}>{date}</time>
+    {showCategory && data.category && <span class="post-category">{data.category}</span>}
+  </p>
+</li>
+
+<style>
+  .post-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    column-gap: 0.75rem;
+    row-gap: 0.375rem;
+    padding-block: 1.125rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .post-row:first-child {
+    border-top: 1px solid var(--line);
+  }
+
+  .post-row:not(:has(.post-serial)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .post-serial {
+    padding-top: 0.125rem;
+    color: var(--ink-3);
+    font-family: var(--font-serif);
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums lining-nums;
+    line-height: 1.75;
+  }
+
+  .post-main {
+    min-width: 0;
+  }
+
+  .post-title {
+    color: var(--ink-1);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+
+  .post-link {
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  /* Stretched link: the whole row is the target, the title keeps the name. */
+  .post-link::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .post-link:focus-visible {
+    outline: none;
+  }
+
+  .post-row:has(.post-link:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+
+  @media (hover: hover) {
+    .post-row:hover .post-link {
+      color: var(--accent);
+    }
+  }
+
+  .post-lang {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0 0.375rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.25rem;
+    color: var(--ink-2);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    vertical-align: 0.15em;
+  }
+
+  .post-summary {
+    display: -webkit-box;
+    margin-top: 0.25rem;
+    overflow: hidden;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    line-height: 1.75;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .post-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+    grid-column: -2 / -1;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+
+  /* Hairline separator in the brand's accent rule, instead of a middle dot. */
+  .post-category {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  .post-category::before {
+    content: '';
+    width: 1px;
+    height: 0.8em;
+    background-color: var(--line-strong);
+  }
+
+  @media (width >= 48rem) {
+    .post-row {
+      grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+      column-gap: 1.5rem;
+      align-items: baseline;
+    }
+
+    .post-row:not(:has(.post-serial)) {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .post-meta {
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.125rem;
+      grid-column: auto;
+      padding-top: 0.125rem;
+      text-align: right;
+    }
+
+    .post-category::before {
+      display: none;
+    }
+  }
+</style>

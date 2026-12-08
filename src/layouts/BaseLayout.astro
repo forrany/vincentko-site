@@ -12,11 +12,20 @@ interface Props {
   lang?: 'zh' | 'en';
   /** Absolute URL or site-relative path; enables `summary_large_image` cards. */
   ogImage?: string;
+  /** Open Graph resource type (`article` for long-form posts). */
+  type?: 'website' | 'article';
   /** Overrides the canonical path (defaults to the current path, trailing slash dropped). */
   canonicalPath?: string;
 }
 
-const { title, description = SITE.description, lang = 'zh', ogImage, canonicalPath } = Astro.props;
+const {
+  title,
+  description = SITE.description,
+  lang = 'zh',
+  ogImage,
+  type = 'website',
+  canonicalPath,
+} = Astro.props;
 
 const site = Astro.site ?? new URL(SITE.url);
 const pageTitle = formatPageTitle(title);
@@ -124,7 +133,7 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
     <link rel="alternate" type="application/rss+xml" title={SITE.name} href="/rss.xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={type} />
     <meta property="og:site_name" content={SITE.name} />
     <meta property="og:locale" content={ogLocale} />
     <meta property="og:title" content={pageTitle} />

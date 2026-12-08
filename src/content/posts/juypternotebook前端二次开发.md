@@ -240,7 +240,7 @@ window.addEventListener('message', event => {
 
 对iframe跨域同学的两种方案: 
 
-[1. postMessage方法]([https://gjincai.github.io/2017/05/22/%E5%AD%90%E9%A1%B5%E9%9D%A2iframe%E8%B7%A8%E5%9F%9F%E6%89%A7%E8%A1%8C%E7%88%B6%E9%A1%B5%E9%9D%A2%E5%AE%9A%E4%B9%89%E7%9A%84JS%E6%96%B9%E6%B3%95/](https://gjincai.github.io/2017/05/22/子页面iframe跨域执行父页面定义的JS方法/))
+[1. postMessage方法](https://gjincai.github.io/2017/05/22/%E5%AD%90%E9%A1%B5%E9%9D%A2iframe%E8%B7%A8%E5%9F%9F%E6%89%A7%E8%A1%8C%E7%88%B6%E9%A1%B5%E9%9D%A2%E5%AE%9A%E4%B9%89%E7%9A%84JS%E6%96%B9%E6%B3%95/)
 
 [2. iframe代理方法](https://www.jianshu.com/p/9d90d3333215)
 

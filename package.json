@@ -13,7 +13,9 @@
     "preview": "astro preview",
     "sync": "astro sync",
     "check": "astro check",
-    "test": "vitest run",
+    "test": "vitest run --exclude tests/built-site.test.ts",
+    "test:built": "vitest run tests/built-site.test.ts",
+    "verify": "pnpm test && pnpm check && pnpm build && pnpm test:built",
     "migrate:halo": "node scripts/migrate-halo/export-halo.mjs",
     "audit:content": "node scripts/migrate-halo/audit-migrated.mjs"
   },

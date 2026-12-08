@@ -1,0 +1,104 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Icon from '../../components/Icon.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import PostListItem from '../../components/PostListItem.astro';
+import { getSerials, getTags, type PostEntry } from '../../lib/collections';
+import { tagPath, type TermEntry } from '../../lib/content';
+
+export async function getStaticPaths() {
+  const tags = await getTags();
+  return tags.map((entry) => ({
+    params: { tag: entry.slug },
+    props: { entry },
+  }));
+}
+
+interface Props {
+  entry: TermEntry<PostEntry>;
+}
+
+const { entry } = Astro.props;
+const serials = await getSerials();
+const isAscii = /^[ -~]+$/.test(entry.name);
+---
+
+<BaseLayout
+  title={`#${entry.name}`}
+  description={`标签「${entry.name}」下的 ${entry.count} 篇文章。`}
+  canonicalPath={tagPath(entry.name)}
+>
+  <PageHeader
+    eyebrow="标签"
+    title={`#${entry.name}`}
+    titleLang={isAscii ? 'en' : undefined}
+    description={`共 ${entry.count} 篇相关文章。`}
+  >
+    <nav slot="before" class="breadcrumb" aria-label="面包屑">
+      <a href="/posts" class="link-underline">文章</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <a href="/tags" class="link-underline">标签</a>
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span aria-current="page">#{entry.name}</span>
+    </nav>
+  </PageHeader>
+
+  <section class="container-shell" aria-label={`标签 ${entry.name} 下的文章`}>
+    <ol>
+      {
+        entry.posts.map((post) => (
+          <PostListItem post={post} serial={serials.get(post.data.slug)} headingLevel={2} />
+        ))
+      }
+    </ol>
+
+    <div class="term-foot">
+      <a href="/tags" class="back-link link-underline">
+        <Icon name="arrow-left" size={15} />
+        查看全部标签
+      </a>
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1.25rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+  }
+
+  .breadcrumb a {
+    color: var(--ink-2);
+  }
+
+  .breadcrumb a:hover {
+    color: var(--ink-1);
+  }
+
+  .breadcrumb-sep {
+    color: var(--line-strong);
+  }
+
+  .term-foot {
+    margin-top: 2.5rem;
+  }
+
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4375rem;
+    padding-block: 0.25rem;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .back-link:hover {
+    color: var(--ink-1);
+  }
+</style>

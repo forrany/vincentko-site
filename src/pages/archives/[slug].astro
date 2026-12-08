@@ -1,0 +1,489 @@
+---
+import { render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import GiscusComments from '../../components/GiscusComments.astro';
+import Icon from '../../components/Icon.astro';
+import TableOfContents from '../../components/TableOfContents.astro';
+import WorkCard from '../../components/WorkCard.astro';
+import {
+  getPostNeighbours,
+  getPublishedPosts,
+  getWork,
+  type PostEntry,
+} from '../../lib/collections';
+import { categoryPath, tagPath } from '../../lib/content';
+import { isExternalUrl } from '../../lib/markdown';
+import {
+  estimateReadingMinutes,
+  formatIsoDate,
+  markdownToPlainText,
+  truncateText,
+} from '../../lib/text';
+import '../../styles/lightbox.css';
+
+export async function getStaticPaths() {
+  const posts = await getPublishedPosts();
+  return posts.map((post) => ({
+    params: { slug: post.data.slug },
+    props: { post },
+  }));
+}
+
+interface Props {
+  post: PostEntry;
+}
+
+const { post } = Astro.props;
+const { data } = post;
+
+const [{ Content, headings: rawHeadings }, neighbours, relatedWork] = await Promise.all([
+  render(post),
+  getPostNeighbours(data.slug),
+  getWork(data.relatedWork),
+]);
+
+const headings = rawHeadings.filter((heading) => heading.slug !== 'footnote-label');
+
+const publishedDate = formatIsoDate(data.publishedAt);
+const updatedDate = data.updatedAt ? formatIsoDate(data.updatedAt) : undefined;
+const showUpdated = Boolean(updatedDate && updatedDate !== publishedDate);
+const readingMinutes = estimateReadingMinutes(post.body ?? '');
+const description =
+  data.summary ?? truncateText(markdownToPlainText(post.body ?? ''), 150);
+const isEnglish = data.lang === 'en';
+const coverExternal = data.cover ? isExternalUrl(data.cover) : false;
+---
+
+<BaseLayout
+  title={data.title}
+  description={description}
+  lang={data.lang}
+  type="article"
+  ogImage={data.cover}
+  canonicalPath={`/archives/${data.slug}`}
+>
+  <Fragment slot="head">
+    <meta property="article:published_time" content={data.publishedAt.toISOString()} />
+    {
+      data.updatedAt && (
+        <meta property="article:modified_time" content={data.updatedAt.toISOString()} />
+      )
+    }
+    {data.category && <meta property="article:section" content={data.category} />}
+    {data.tags.map((tag) => <meta property="article:tag" content={tag} />)}
+  </Fragment>
+
+  <div class="article-shell container-shell">
+    <div class="article-grid">
+      <div class="article-spacer" aria-hidden="true"></div>
+
+      <article class="article-main" lang={isEnglish ? 'en' : undefined}>
+        <nav class="breadcrumb" aria-label="面包屑">
+          <a href="/posts" class="link-underline">文章</a>
+          {
+            data.category && (
+              <>
+                <span class="breadcrumb-sep" aria-hidden="true">/</span>
+                <a href={categoryPath(data.category)} class="link-underline">
+                  {data.category}
+                </a>
+              </>
+            )
+          }
+        </nav>
+
+        <header class="article-header">
+          <h1 class="article-title">
+            {data.title}
+            {isEnglish && <span class="article-lang" title="English">EN</span>}
+          </h1>
+
+          <div class="article-meta">
+            {
+              publishedDate && (
+                <time datetime={data.publishedAt.toISOString()}>{publishedDate}</time>
+              )
+            }
+            {
+              showUpdated && data.updatedAt && (
+                <>
+                  <span class="meta-sep" aria-hidden="true" />
+                  <span>
+                    更新于 <time datetime={data.updatedAt.toISOString()}>{updatedDate}</time>
+                  </span>
+                </>
+              )
+            }
+            <span class="meta-sep" aria-hidden="true"></span>
+            <span>约 {readingMinutes} 分钟阅读</span>
+            {
+              data.category && (
+                <>
+                  <span class="meta-sep" aria-hidden="true" />
+                  <a href={categoryPath(data.category)} class="meta-category link-underline">
+                    {data.category}
+                  </a>
+                </>
+              )
+            }
+          </div>
+
+          {
+            data.tags.length > 0 && (
+              <ul class="article-tags" aria-label="标签">
+                {data.tags.map((tag) => (
+                  <li>
+                    <a href={tagPath(tag)} class="article-tag">
+                      #{tag}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </header>
+
+        {
+          data.cover && (
+            <figure class="article-cover">
+              <img
+                src={data.cover}
+                alt={data.title}
+                loading="eager"
+                decoding="async"
+                referrerpolicy={coverExternal ? 'no-referrer' : undefined}
+              />
+            </figure>
+          )
+        }
+
+        <TableOfContents headings={headings} variant="inline" />
+
+        <div class="prose article-prose" data-article-prose lang={isEnglish ? 'en' : undefined}>
+          <Content />
+        </div>
+
+        <p class="sr-only" role="status" data-copy-status></p>
+
+        {
+          relatedWork && (
+            <div class="article-related-work">
+              <WorkCard work={relatedWork} variant="compact" />
+            </div>
+          )
+        }
+
+        {
+          (neighbours.previous || neighbours.next) && (
+            <nav class="article-neighbours" aria-label="上下篇导航">
+              {neighbours.previous ? (
+                <a href={`/archives/${neighbours.previous.data.slug}`} class="neighbour-card">
+                  <span class="neighbour-label">
+                    <Icon name="arrow-left" size={14} />
+                    较早一篇
+                  </span>
+                  <span class="neighbour-title">{neighbours.previous.data.title}</span>
+                </a>
+              ) : (
+                <span class="neighbour-empty" aria-hidden="true" />
+              )}
+
+              {neighbours.next ? (
+                <a
+                  href={`/archives/${neighbours.next.data.slug}`}
+                  class="neighbour-card neighbour-card-next"
+                >
+                  <span class="neighbour-label">
+                    较新一篇
+                    <Icon name="arrow-right" size={14} />
+                  </span>
+                  <span class="neighbour-title">{neighbours.next.data.title}</span>
+                </a>
+              ) : (
+                <span class="neighbour-empty" aria-hidden="true" />
+              )}
+            </nav>
+          )
+        }
+
+        <GiscusComments term={`archives/${data.slug}`} lang={data.lang} />
+      </article>
+
+      <aside class="article-toc-rail" aria-label="文章目录">
+        <TableOfContents headings={headings} variant="aside" />
+      </aside>
+    </div>
+  </div>
+</BaseLayout>
+
+<style>
+  .article-shell {
+    padding-top: clamp(2.25rem, 6vw, 4rem);
+  }
+
+  .article-grid {
+    display: grid;
+    grid-template-columns: minmax(0, var(--width-prose));
+    justify-content: center;
+  }
+
+  .article-spacer,
+  .article-toc-rail {
+    display: none;
+  }
+
+  @media (width >= 75rem) {
+    .article-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, var(--width-prose)) minmax(13.5rem, 1fr);
+      column-gap: 2.5rem;
+      align-items: start;
+    }
+
+    .article-spacer,
+    .article-toc-rail {
+      display: block;
+    }
+
+    .article-toc-rail {
+      position: sticky;
+      top: calc(var(--header-height) + 2.5rem);
+      min-width: 0;
+    }
+  }
+
+  .article-main {
+    min-width: 0;
+  }
+
+  /* ------------------------------------------------------------- breadcrumb */
+
+  .breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+  }
+
+  .breadcrumb a {
+    color: var(--ink-2);
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .breadcrumb a:hover {
+    color: var(--ink-1);
+  }
+
+  .breadcrumb-sep {
+    color: var(--line-strong);
+  }
+
+  /* ---------------------------------------------------------------- header */
+
+  .article-header {
+    padding-bottom: 1.75rem;
+    margin-bottom: 2rem;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .article-title {
+    color: var(--ink-1);
+    font-family: var(--font-serif);
+    font-size: clamp(1.75rem, 1.35rem + 1.6vw, 2.375rem);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    overflow-wrap: anywhere;
+  }
+
+  .article-lang {
+    display: inline-block;
+    margin-left: 0.5rem;
+    padding: 0 0.4375rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.3125rem;
+    color: var(--ink-2);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.5;
+    letter-spacing: 0.04em;
+    vertical-align: 0.2em;
+  }
+
+  .article-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+    margin-top: 1rem;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.6;
+  }
+
+  .meta-sep {
+    width: 1px;
+    height: 0.8em;
+    background-color: var(--line-strong);
+  }
+
+  .meta-category {
+    color: var(--ink-2);
+  }
+
+  .meta-category:hover {
+    color: var(--ink-1);
+  }
+
+  .article-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.5rem;
+    margin-top: 1rem;
+  }
+
+  .article-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.625rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--ink-2);
+    font-size: 0.75rem;
+    line-height: 1.6;
+    transition:
+      border-color var(--duration-fast) ease-out,
+      color var(--duration-fast) ease-out;
+  }
+
+  @media (hover: hover) {
+    .article-tag:hover {
+      border-color: var(--line-strong);
+      color: var(--accent);
+    }
+  }
+
+  /* ----------------------------------------------------------------- cover */
+
+  .article-cover {
+    margin-bottom: 2.25rem;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 0.875rem;
+    background-color: var(--surface-muted);
+  }
+
+  .article-cover img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 28rem;
+    object-fit: cover;
+  }
+
+  :global(html.dark) .article-cover img {
+    filter: brightness(0.9);
+  }
+
+  /* ----------------------------------------------------------------- prose */
+
+  .article-prose {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* ---------------------------------------------------------- related work */
+
+  .article-related-work {
+    margin-top: clamp(2.5rem, 6vw, 3.5rem);
+  }
+
+  /* ------------------------------------------------------------ neighbours */
+
+  .article-neighbours {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.875rem;
+    margin-top: clamp(2.5rem, 6vw, 3.5rem);
+    padding-top: 2rem;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (width >= 40rem) {
+    .article-neighbours {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .neighbour-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 1rem 1.125rem;
+    border: 1px solid var(--line);
+    border-radius: 0.875rem;
+    background-color: var(--surface);
+    transition: border-color var(--duration-fast) ease-out;
+  }
+
+  .neighbour-card-next {
+    align-items: flex-end;
+    text-align: right;
+  }
+
+  @media (hover: hover) {
+    .neighbour-card:hover {
+      border-color: var(--line-strong);
+    }
+
+    .neighbour-card:hover .neighbour-title {
+      color: var(--accent);
+    }
+  }
+
+  .neighbour-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3125rem;
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+  }
+
+  .neighbour-title {
+    color: var(--ink-1);
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .neighbour-empty {
+    display: none;
+  }
+
+  @media (width >= 40rem) {
+    .neighbour-empty {
+      display: block;
+    }
+  }
+</style>
+
+<script>
+  import { enhanceCodeBlocks } from '../../lib/code-copy';
+  import { enhanceZoomableImages } from '../../lib/lightbox';
+
+  const proseRoot = document.querySelector<HTMLElement>('[data-article-prose]');
+  const announcer = document.querySelector<HTMLElement>('[data-copy-status]');
+
+  if (proseRoot) {
+    enhanceCodeBlocks(proseRoot, announcer);
+    enhanceZoomableImages(proseRoot);
+  }
+</script>

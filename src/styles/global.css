@@ -613,6 +613,71 @@ html.dark {
   background-color: var(--surface) !important;
 }
 
+/* Code copy wrapper enhanced progressively by src/lib/code-copy.ts. */
+.code-block {
+  position: relative;
+  margin-block: 1.75em;
+}
+
+.prose .code-block > pre {
+  margin-block: 0;
+  padding-inline-end: 4.5rem;
+}
+
+.code-copy {
+  position: absolute;
+  top: 0.625rem;
+  right: 0.625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 1.75rem;
+  padding: 0 0.5625rem;
+  border: 1px solid var(--line);
+  border-radius: 0.4375rem;
+  background-color: var(--surface);
+  color: var(--ink-3);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    opacity var(--duration-fast) ease-out,
+    border-color var(--duration-fast) ease-out,
+    background-color var(--duration-fast) ease-out,
+    color var(--duration-fast) ease-out;
+}
+
+@media (hover: hover) {
+  .code-copy {
+    opacity: 0.72;
+  }
+
+  .code-block:hover .code-copy,
+  .code-copy:focus-visible,
+  .code-copy[data-state] {
+    opacity: 1;
+  }
+
+  .code-copy:hover {
+    border-color: var(--line-strong);
+    background-color: var(--surface-muted);
+    color: var(--ink-1);
+  }
+}
+
+.code-copy[data-state='copied'] {
+  border-color: var(--accent-line);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.code-copy[data-state='failed'] {
+  border-color: var(--line-strong);
+  color: var(--ink-1);
+}
+
 /* Graphite swaps to the dark palette on screen; print keeps the light one. */
 @media screen {
   html.dark .astro-code,
@@ -706,6 +771,7 @@ html.theme-switching *::after {
   .site-header .tools-rule,
   .site-footer nav,
   .search-dialog,
+  .code-copy,
   [data-search-trigger] {
     display: none !important;
   }

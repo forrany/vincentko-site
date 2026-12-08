@@ -1,0 +1,92 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PageHeader from '../../components/PageHeader.astro';
+import { getTags } from '../../lib/collections';
+import { tagPath } from '../../lib/content';
+
+const tags = await getTags();
+---
+
+<BaseLayout title="标签" description={`全站共 ${tags.length} 个文章标签。`}>
+  <PageHeader
+    title="标签"
+    description={`共 ${tags.length} 个主题标签，按关联文章数排序。`}
+  >
+    <nav class="tax-nav" aria-label="相关索引">
+      <a href="/posts" class="tax-nav-link link-underline">全部文章</a>
+      <a href="/categories" class="tax-nav-link link-underline">按分类浏览</a>
+      <a href="/timeline" class="tax-nav-link link-underline">归档时间线</a>
+    </nav>
+  </PageHeader>
+
+  <section class="container-shell" aria-label="标签列表">
+    <ul class="tag-cloud">
+      {
+        tags.map((tag) => (
+          <li>
+            <a href={tagPath(tag.name)} class="tag-pill">
+              <span class="tag-name">#{tag.name}</span>
+              <span class="tag-count" aria-label={`${tag.count} 篇`}>
+                {tag.count}
+              </span>
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</BaseLayout>
+
+<style>
+  .tax-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 1.25rem;
+    font-size: 0.875rem;
+  }
+
+  .tax-nav-link {
+    padding-block: 0.25rem;
+    color: var(--ink-2);
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .tax-nav-link:hover {
+    color: var(--ink-1);
+  }
+
+  .tag-cloud {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem;
+  }
+
+  .tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.375rem;
+    padding: 0.375rem 0.9375rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background-color: var(--surface);
+    color: var(--ink-1);
+    font-size: 0.875rem;
+    transition:
+      border-color var(--duration-fast) ease-out,
+      color var(--duration-fast) ease-out;
+  }
+
+  .tag-count {
+    color: var(--ink-3);
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (hover: hover) {
+    .tag-pill:hover {
+      border-color: var(--line-strong);
+      color: var(--accent);
+    }
+  }
+</style>

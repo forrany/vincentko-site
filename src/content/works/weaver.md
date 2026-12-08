@@ -3,6 +3,7 @@ title: Weaver
 slug: weaver
 tagline: 把书签、打开的标签页和便签放回同一个 Chrome 新标签页。
 group: product-fde
+kind: product
 statusBadge: Chrome 扩展 · 已上架
 featured: true
 featuredOrder: 1

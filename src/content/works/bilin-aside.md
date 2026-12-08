@@ -3,6 +3,7 @@ title: 比邻·Aside
 slug: bilin-aside
 tagline: 为比邻设计并交付的闭源跨平台桌面 AI Agent。
 group: product-fde
+kind: fde
 statusBadge: FDE 商业交付 · 闭源
 featured: true
 featuredOrder: 2

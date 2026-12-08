@@ -1,0 +1,273 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import MusingsFeed from '../components/MusingsFeed';
+import PostListItem from '../components/PostListItem.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import WorkCard from '../components/WorkCard.astro';
+import { getPublishedPosts, getSerials, getWorks } from '../lib/collections';
+import { SITE } from '../lib/site';
+import '../styles/lightbox.css';
+
+const [works, posts, serials] = await Promise.all([getWorks(), getPublishedPosts(), getSerials()]);
+
+const leadWork = works.find((work) => work.data.slug === 'weaver') ?? works[0];
+const otherWorks = leadWork ? works.filter((work) => work.data.slug !== leadWork.data.slug) : [];
+const recentPosts = posts.slice(0, 5);
+const { github, x } = SITE.social;
+---
+
+<BaseLayout title={SITE.name} description={SITE.description}>
+  <section class="hero container-shell" aria-labelledby="hero-title">
+    <p class="hero-eyebrow">{SITE.name}</p>
+    <h1 id="hero-title" class="hero-title">{SITE.author}</h1>
+    <p class="hero-role">前端与大数据 / AI-Ops 工程师 · 独立开发者 · FDE 实践者</p>
+    <p class="hero-bio">
+      独立制作 Chrome 扩展 Weaver，以 FDE 角色交付跨平台桌面 AI Agent，也维护和参与开源项目。这里安放我的作品、工程长文与日常随想。
+    </p>
+
+    <div class="hero-bar">
+      <div class="hero-actions">
+        <a href="/works" class="btn btn-primary">查看全部作品</a>
+        <a href="/posts" class="btn btn-secondary">阅读文章</a>
+      </div>
+
+      <span class="hero-rule" aria-hidden="true"></span>
+
+      <ul class="hero-social" aria-label="社交与订阅">
+        <li>
+          <a
+            href={github.url}
+            class="hero-social-link link-underline"
+            target="_blank"
+            rel="noopener me"
+            aria-label={`GitHub（${github.handle}）`}
+          >
+            <Icon name="github" size={16} />
+            <span>{github.handle}</span>
+          </a>
+        </li>
+        <li>
+          <a
+            href={x.url}
+            class="hero-social-link link-underline"
+            target="_blank"
+            rel="noopener me"
+            aria-label={`X（${x.handle}）`}
+          >
+            <Icon name="x" size={15} />
+            <span>{x.handle}</span>
+          </a>
+        </li>
+        <li>
+          <a
+            href={`mailto:${SITE.email}`}
+            class="hero-social-link link-underline"
+            aria-label={`邮件（${SITE.email}）`}
+          >
+            <Icon name="mail" size={15} />
+            <span>{SITE.email}</span>
+          </a>
+        </li>
+        <li>
+          <a href={SITE.rss} type="application/rss+xml" class="hero-social-link link-underline">
+            <Icon name="rss" size={15} />
+            <span>RSS</span>
+          </a>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="home-section container-shell" aria-labelledby="home-works">
+    <SectionHeading id="home-works" title="作品" description="独立产品、FDE 商业交付与开源项目">
+      <a href="/works" class="link-underline">
+        全部作品
+        <Icon name="arrow-right" size={14} />
+      </a>
+    </SectionHeading>
+
+    {
+      leadWork && (
+        <div class="works-lead-slot">
+          <WorkCard work={leadWork} variant="lead" headingLevel={3} priority={true} />
+        </div>
+      )
+    }
+
+    {
+      otherWorks.length > 0 && (
+        <div class="works-grid">
+          {otherWorks.map((work) => (
+            <WorkCard work={work} variant="card" headingLevel={3} />
+          ))}
+        </div>
+      )
+    }
+  </section>
+
+  <section class="home-section container-shell" aria-labelledby="home-posts">
+    <SectionHeading id="home-posts" title="近期文章">
+      <a href="/posts" class="link-underline">
+        全部文章（{posts.length}）
+        <Icon name="arrow-right" size={14} />
+      </a>
+      <a href="/timeline" class="link-underline">归档时间线</a>
+    </SectionHeading>
+
+    <ol class="posts-list">
+      {
+        recentPosts.map((post) => (
+          <PostListItem post={post} serial={serials.get(post.data.slug)} headingLevel={3} />
+        ))
+      }
+    </ol>
+  </section>
+
+  <section class="home-section container-shell" aria-labelledby="home-musings">
+    <SectionHeading id="home-musings" title="随想" description="来自 Blinko 的公开短记">
+      <a href="/musings" class="link-underline">
+        全部随想
+        <Icon name="arrow-right" size={14} />
+      </a>
+    </SectionHeading>
+
+    <div class="home-musings-box">
+      <MusingsFeed client:visible variant="compact" size={3} />
+    </div>
+  </section>
+</BaseLayout>
+
+<style>
+  .hero {
+    padding-top: clamp(2.25rem, 6vw, 4rem);
+    padding-bottom: clamp(2.25rem, 5vw, 3.25rem);
+  }
+
+  .hero-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.625rem;
+    margin-bottom: 0.75rem;
+    color: var(--ink-3);
+    font-size: 0.875rem;
+    letter-spacing: 0.08em;
+  }
+
+  .hero-eyebrow::before {
+    content: '';
+    width: 1px;
+    height: 0.95em;
+    background-color: var(--accent);
+  }
+
+  .hero-title {
+    color: var(--ink-1);
+    font-family: var(--font-serif);
+    font-size: clamp(2.25rem, 1.65rem + 2.2vw, 3.25rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: 0.01em;
+  }
+
+  .hero-role {
+    margin-top: 0.875rem;
+    color: var(--ink-1);
+    font-size: clamp(1rem, 0.95rem + 0.3vw, 1.125rem);
+    font-weight: 500;
+    line-height: 1.6;
+  }
+
+  .hero-bio {
+    max-width: 40em;
+    margin-top: 0.625rem;
+    color: var(--ink-2);
+    font-size: 0.9375rem;
+    line-height: 1.8;
+  }
+
+  @media (width >= 40rem) {
+    .hero-bio {
+      font-size: 1rem;
+    }
+  }
+
+  .hero-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1rem 1.25rem;
+    margin-top: 1.75rem;
+  }
+
+  .hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  .hero-rule {
+    display: none;
+    width: 1px;
+    height: 1.25rem;
+    background-color: var(--line-strong);
+  }
+
+  @media (width >= 44rem) {
+    .hero-rule {
+      display: block;
+    }
+  }
+
+  .hero-social {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 1.125rem;
+  }
+
+  .hero-social-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding-block: 0.25rem;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    transition: color var(--duration-fast) ease-out;
+  }
+
+  .hero-social-link:hover {
+    color: var(--ink-1);
+  }
+
+  /* --------------------------------------------------------------- sections */
+
+  .home-section {
+    padding-top: clamp(2.5rem, 6vw, 4.25rem);
+  }
+
+  .home-section:first-of-type {
+    padding-top: clamp(1.25rem, 3vw, 2rem);
+  }
+
+  .works-lead-slot {
+    margin-bottom: clamp(1rem, 2vw, 1.375rem);
+  }
+
+  .works-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(1rem, 2vw, 1.375rem);
+  }
+
+  @media (width >= 48rem) {
+    .works-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .home-musings-box {
+    max-width: 48rem;
+  }
+</style>
