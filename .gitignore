@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+.astro/
+
+# cloudflare / wrangler local state
+.wrangler/
+
+# environment
+.env
+.env.*
+
+# scratch / migration workspace
+tmp-halo-export/
+
+# editor & OS
+.DS_Store
+*.log

@@ -1,0 +1,15 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "vincentko-site",
+  "compatibility_date": "2026-12-08",
+  "pages_build_output_dir": "./dist",
+  // Blinko musings cache. Replace the placeholder id with the real one from
+  // `wrangler kv namespace create MUSINGS_KV` before the first production deploy.
+  "kv_namespaces": [
+    {
+      "binding": "MUSINGS_KV",
+      "id": "00000000000000000000000000000000",
+      "preview_id": "00000000000000000000000000000000"
+    }
+  ]
+}
