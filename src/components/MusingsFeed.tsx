@@ -33,6 +33,7 @@ export type MusingsVariant = 'full' | 'compact';
 
 interface MusingsFeedProps {
   size?: number;
+  limit?: number;
   variant?: MusingsVariant;
 }
 
@@ -51,7 +52,7 @@ function initializeFeed(size: number): MusingsFeedState {
   return cached ? musingsFeedReducer(initial, { type: 'loaded', payload: sanitizePayload(cached) }) : initial;
 }
 
-export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeedProps) {
+export default function MusingsFeed({ size = 20, limit, variant = 'full' }: MusingsFeedProps) {
   const [state, dispatch] = useReducer(musingsFeedReducer, size, initializeFeed);
   const loadingFirst = useRef(false);
   const loadingMore = useRef(false);
@@ -104,6 +105,7 @@ export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeed
     <MusingsView
       state={state}
       variant={variant}
+      limit={limit}
       onRetry={() => void load(true)}
       onLoadMore={() => void loadMore()}
       onSelectTag={(tag) => dispatch({ type: 'select-tag', tag })}
@@ -115,16 +117,18 @@ export default function MusingsFeed({ size = 20, variant = 'full' }: MusingsFeed
 export interface MusingsViewProps {
   state: MusingsFeedState;
   variant?: MusingsVariant;
+  limit?: number;
   onRetry?: () => void;
   onLoadMore?: () => void;
   onSelectTag?: (tag: string | null) => void;
   onOpenImage?: (src: string, trigger: HTMLElement) => void;
 }
 
-/** Presentational feed: renders exactly what `state` says. */
+/** Presentational feed: applies the display limit without changing feed state. */
 export function MusingsView({
   state,
   variant = 'full',
+  limit,
   onRetry,
   onLoadMore,
   onSelectTag,
@@ -164,7 +168,10 @@ export function MusingsView({
   }
 
   const tags = compact ? [] : collectMusingTags(state.items);
-  const visible = compact ? state.items : filterMusingsByTag(state.items, state.activeTag);
+  const matching = compact ? state.items : filterMusingsByTag(state.items, state.activeTag);
+  const visible = limit !== undefined && Number.isInteger(limit) && limit > 0
+    ? matching.slice(0, limit)
+    : matching;
   const fetchedAt = state.fetchedAt ? formatMusingTime(state.fetchedAt) : null;
 
   return (

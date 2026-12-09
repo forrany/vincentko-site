@@ -21,9 +21,9 @@ function payload(text: string, fetchedAt = '2026-12-08T06:00:00.000Z'): MusingsP
   };
 }
 
-function mount(variant: 'compact' | 'full' = 'compact') {
+function mount(variant: 'compact' | 'full' = 'compact', options: { size?: number; limit?: number } = {}) {
   act(() => {
-    hydrate(h(MusingsFeed, { variant, size: 3 }), root);
+    hydrate(h(MusingsFeed, { variant, size: 3, ...options }), root);
   });
 }
 
@@ -41,6 +41,29 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+
+it('renders only the first three compact notes while sharing the full 20-item page cache', async () => {
+  const page = {
+    ...fresh,
+    size: 20,
+    items: Array.from({ length: 5 }, (_, index) => payload(`flash ${index + 1}`).items[0]!)
+      .map((item, index) => ({ ...item, id: String(index + 1) })),
+  };
+  const sharedKey = 'vincentko:musings:v4:1:20';
+  sessionStorage.setItem(sharedKey, JSON.stringify({ ...page, fetchedAt: cached.fetchedAt }));
+  const request = Promise.withResolvers<Response>();
+  const fetcher = vi.fn<typeof fetch>().mockReturnValue(request.promise);
+  vi.stubGlobal('fetch', fetcher);
+
+  mount('compact', { size: 20, limit: 3 });
+
+  const bodies = () => [...root.querySelectorAll('.musing-body')].map((body) => body.textContent);
+  expect(bodies()).toEqual(['flash 1', 'flash 2', 'flash 3']);
+  expect(fetcher.mock.calls[0]?.[0]).toBe('/api/musings?page=1&size=20&v=4');
+  await settleRequest(() => request.resolve(Response.json(page)));
+  expect(bodies()).toEqual(['flash 1', 'flash 2', 'flash 3']);
+  expect(JSON.parse(sessionStorage.getItem(sharedKey) ?? 'null')).toEqual(page);
 });
 
 it('hydrates ready from session storage and replaces it in place with newer data', async () => {
