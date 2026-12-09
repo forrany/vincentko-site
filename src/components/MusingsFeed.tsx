@@ -208,6 +208,12 @@ export function MusingsView({
         </p>
       )}
 
+      {state.items.length === 0 && state.hasMore && (
+        <p class="musings-note">
+          本页没有公开闪念。{compact && <a href="/musings">查看全部随想</a>}
+        </p>
+      )}
+
       <ol class="musings-list">
         {visible.map((item) => (
           <MusingEntry

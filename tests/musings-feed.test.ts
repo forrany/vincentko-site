@@ -93,6 +93,14 @@ describe('musings feed states', () => {
       'unconfigured'
     );
   });
+
+  it.each(['fresh', 'fallback'] as const)('can continue from an empty %s page with more upstream pages', (status) => {
+    const state = run([{ type: 'loaded', payload: payload([], {
+      status, fetchedAt: '2026-12-08T01:00:00.000Z', hasMore: true,
+    }) }]);
+    expect(state).toMatchObject({ status: 'ready', items: [], page: 1, hasMore: true });
+    expect(musingsFeedReducer(state, { type: 'request-more' }).loadingMore).toBe(true);
+  });
 });
 
 describe('load more', () => {
@@ -109,12 +117,21 @@ describe('load more', () => {
     expect(next).toMatchObject({ page: 2, hasMore: true, loadingMore: false, loadMoreError: false });
   });
 
-  it('stops when a page adds nothing new', () => {
+  it('preserves continuation on a page that adds only duplicates', () => {
     const next = run(
       [{ type: 'request-more' }, { type: 'loaded-more', payload: payload([item('1')], { page: 2, hasMore: true }) }],
       first
     );
-    expect(next.hasMore).toBe(false);
+    expect(next).toMatchObject({ page: 2, hasMore: true, items: first.items });
+  });
+
+  it('shows the empty state only after exhausting pages with no flash notes', () => {
+    const state = run([
+      { type: 'loaded', payload: payload([], { hasMore: true }) },
+      { type: 'request-more' },
+      { type: 'loaded-more', payload: payload([], { page: 2 }) },
+    ]);
+    expect(state).toMatchObject({ status: 'empty', items: [], page: 2, hasMore: false });
   });
 
   it('ignores load-more while busy, finished or not ready', () => {
@@ -129,7 +146,7 @@ describe('load more', () => {
   it('keeps the loaded items and offers a retry when the next page fails', () => {
     for (const action of [
       { type: 'failed-more' },
-      { type: 'loaded-more', payload: payload([], { page: 2, status: 'fallback', stale: true }) },
+      { type: 'loaded-more', payload: payload([], { page: 2, status: 'fallback', stale: true, fetchedAt: null }) },
     ] satisfies MusingsFeedAction[]) {
       const failed = run([{ type: 'request-more' }, action], first);
       expect(failed).toMatchObject({ status: 'ready', loadingMore: false, loadMoreError: true, hasMore: true });
@@ -220,7 +237,7 @@ describe('fetchMusingsPage', () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body));
     await expect(fetchMusingsPage(1, 20, { fetcher })).resolves.toEqual(body);
     expect(fetcher.mock.calls[0]?.[0]).toBe(musingsUrl(1, 20));
-    expect(musingsUrl(2, 20)).toBe('/api/musings?page=2&size=20');
+    expect(musingsUrl(2, 20)).toBe('/api/musings?page=2&size=20&v=4');
   });
 
   it.each([

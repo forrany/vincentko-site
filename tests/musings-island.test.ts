@@ -6,7 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import MusingsFeed from '../src/components/MusingsFeed';
 import { type MusingsPayload } from '../src/lib/musings-feed';
 
-const cacheKey = 'vincentko:musings:v3:1:3';
+const cacheKey = 'vincentko:musings:v4:1:3';
 const cached = payload('cached note');
 const fresh = payload('fresh note', '2026-12-08T07:00:00.000Z');
 const root = document.createElement('div');
@@ -53,7 +53,7 @@ it('hydrates ready from session storage and replaces it in place with newer data
 
   expect(root.querySelector('[data-state="ready"] .musing-body')?.innerHTML).toBe('<p>cached note</p>');
   expect(root.querySelector('[data-state="loading"]')).toBeNull();
-  expect(fetcher.mock.calls[0]?.[0]).toBe('/api/musings?page=1&size=3');
+  expect(fetcher.mock.calls[0]?.[0]).toBe('/api/musings?page=1&size=3&v=4');
 
   await settleRequest(() => request.resolve(Response.json(fresh)));
 
@@ -102,9 +102,10 @@ it.each(['network error', 'fallback response', 'older CDN response'])(
   },
 );
 
-it.each(['missing', 'malformed', 'wrong page', 'unavailable'])(
+it.each(['missing', 'legacy', 'malformed', 'wrong page', 'unavailable'])(
   'shows the cold loading skeleton with %s session storage',
   async (mode) => {
+    if (mode === 'legacy') sessionStorage.setItem('vincentko:musings:v3:1:3', JSON.stringify(cached));
     if (mode === 'malformed') sessionStorage.setItem(cacheKey, '{');
     if (mode === 'wrong page') sessionStorage.setItem(cacheKey, JSON.stringify({ ...cached, page: 2 }));
     if (mode === 'unavailable') {
@@ -119,3 +120,33 @@ it.each(['missing', 'malformed', 'wrong page', 'unavailable'])(
     expect(root.querySelector('[data-state="ready"] .musing-body')?.textContent).toBe('fresh note');
   },
 );
+
+it('keeps loading more available across empty pages until a flash note is found', async () => {
+  const firstPage = Promise.withResolvers<Response>();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockReturnValueOnce(firstPage.promise)
+    .mockResolvedValueOnce(Response.json({ ...fresh, page: 2, items: [], hasMore: true }))
+    .mockResolvedValueOnce(Response.json({ ...fresh, page: 3 }));
+  vi.stubGlobal('fetch', fetcher);
+  mount('full');
+  await settleRequest(() => firstPage.resolve(Response.json({ ...fresh, items: [], hasMore: true })));
+
+  const more = () => root.querySelector<HTMLButtonElement>('.musings-more button');
+  expect(more()).not.toBeNull();
+  await settleRequest(() => more()?.click());
+  expect(more()).not.toBeNull();
+  await settleRequest(() => more()?.click());
+  expect(root.querySelector('.musing-body')?.textContent).toBe('fresh note');
+  expect(more()).toBeNull();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(
+    [1, 2, 3].map((page) => `/api/musings?page=${page}&size=3&v=4`),
+  );
+});
+
+it('links from an empty compact preview to the full feed when later pages may contain flash notes', async () => {
+  const firstPage = Promise.withResolvers<Response>();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockReturnValueOnce(firstPage.promise));
+  mount();
+  await settleRequest(() => firstPage.resolve(Response.json({ ...fresh, items: [], hasMore: true })));
+  expect(root.querySelector('a[href="/musings"]')?.textContent).toBe('查看全部随想');
+});

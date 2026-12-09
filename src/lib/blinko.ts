@@ -146,6 +146,8 @@ export function normalizeBlinkoNotes(rawPayload: unknown, baseUrl?: string): Mus
   for (const raw of noteArray(rawPayload) ?? []) {
     const note = record(raw);
     if (!note || note.isShare === false || note.isRecycle === true || note.sharePassword) continue;
+    // public-list returns an integer type. Only 0 (Blinko) is a musing.
+    if (note.type !== 0) continue;
     const { id, content } = note;
     const createdAt = isoDate(note.createdAt);
     if (
@@ -224,8 +226,8 @@ export async function fetchMusingsWithCache({
   const empty = { items: [], fetchedAt: null, hasMore: false };
   if (!baseUrl?.trim()) return { ...empty, ...pagination, stale: false, status: 'unconfigured' };
 
-  // v3 snapshots include the sanitized inline-tag markup.
-  const key = `musings:v3:${page}:${size}`;
+  // Pre-v4 snapshots can contain long notes and lack the type needed to filter them.
+  const key = `musings:v4:${page}:${size}`;
   let cached: z.infer<typeof snapshotSchema> | undefined;
   try {
     const parsed = snapshotSchema.safeParse(await kv?.get(key, 'json'));
@@ -266,6 +268,7 @@ export async function fetchMusingsWithCache({
           'Content-Type': 'application/json',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
+        // public-list accepts only page, size and searchText, not the private list's type filter.
         body: JSON.stringify({ page, size, searchText: '' }),
         signal: controller.signal,
         // Older Workers reject 'error' before sending the request. Never follow a redirect.
@@ -285,7 +288,7 @@ export async function fetchMusingsWithCache({
       fresh = {
         items: normalizeBlinkoNotes(notes, endpointBase),
         fetchedAt: new Date(now()).toISOString(),
-        // Blinko returns an array without a total. A full page may have a successor.
+        // A full raw page can have a successor even if none of its notes are musings.
         hasMore: notes.length >= size,
       };
     } finally {

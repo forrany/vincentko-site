@@ -63,7 +63,8 @@ export function createMusingsFeedState(size = 20): MusingsFeedState {
 
 /** A payload that could not deliver content: upstream down and nothing cached. */
 export function isDegradedPayload(payload: MusingsPayload): boolean {
-  return payload.items.length === 0 && (payload.degraded === true || payload.status === 'fallback');
+  return payload.items.length === 0
+    && (payload.degraded === true || (payload.status === 'fallback' && !payload.fetchedAt));
 }
 
 function isServedFromCache(payload: MusingsPayload): boolean {
@@ -109,7 +110,7 @@ export function musingsFeedReducer(state: MusingsFeedState, action: MusingsFeedA
       if (payload.status === 'unconfigured') return { ...base, status: 'unconfigured', items: [], hasMore: false };
       if (isDegradedPayload(payload)) return { ...base, status: 'degraded', items: [], hasMore: false };
       const items = mergeMusings([], payload.items);
-      if (items.length === 0) return { ...base, status: 'empty', items, hasMore: false };
+      if (items.length === 0 && !payload.hasMore) return { ...base, status: 'empty', items };
       return { ...base, status: 'ready', items, activeTag: keepTag(state.activeTag, items) };
     }
 
@@ -127,13 +128,13 @@ export function musingsFeedReducer(state: MusingsFeedState, action: MusingsFeedA
         return { ...state, loadingMore: false, loadMoreError: true };
       }
       const items = mergeMusings(state.items, payload.items);
-      const added = items.length - state.items.length;
       return {
         ...state,
+        status: items.length === 0 && !payload.hasMore ? 'empty' : 'ready',
         items,
         page: payload.page,
-        // An empty or fully duplicated page means Blinko has nothing further.
-        hasMore: payload.hasMore && added > 0,
+        // Filtered or overlapping pages can be empty without exhausting Blinko.
+        hasMore: payload.hasMore,
         stale: state.stale || isServedFromCache(payload),
         fetchedAt: isServedFromCache(payload) ? olderTimestamp(state.fetchedAt, payload.fetchedAt) : state.fetchedAt,
         loadingMore: false,
@@ -185,8 +186,11 @@ export function formatMusingTime(iso: string, timeZone: string = SITE_TIME_ZONE)
   return formatIsoDateTime(new Date(iso), timeZone) ?? iso;
 }
 
+// Isolate both HTTP caches and session storage from pre-filter responses.
+const MUSINGS_CACHE_VERSION = 4;
+
 export function musingsUrl(page: number, size: number): string {
-  return `/api/musings?page=${page}&size=${size}`;
+  return `/api/musings?page=${page}&size=${size}&v=${MUSINGS_CACHE_VERSION}`;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -234,7 +238,7 @@ export function parseMusingsPayload(value: unknown): MusingsPayload | null {
 }
 
 function musingsCacheKey(page: number, size: number): string {
-  return `vincentko:musings:v3:${page}:${size}`;
+  return `vincentko:musings:v${MUSINGS_CACHE_VERSION}:${page}:${size}`;
 }
 
 export function readMusingsCache(page: number, size: number): MusingsPayload | null {

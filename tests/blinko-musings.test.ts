@@ -8,7 +8,7 @@ const timestamp = Date.parse('2026-12-08T00:00:00.000Z');
 const fetchedAt = new Date(timestamp).toISOString();
 const now = () => timestamp + 300_000;
 const raw = {
-  id: 42, content: '**Hello** #blinko', createdAt: fetchedAt, updatedAt: fetchedAt,
+  id: 42, type: 0, content: '**Hello** #blinko', createdAt: fetchedAt, updatedAt: fetchedAt,
   tags: [{ tag: { name: 'blinko', accountId: 3 } }, 'blinko'],
   attachments: [
     { type: 'image/png', path: publicImage, accountId: 3 },
@@ -60,7 +60,7 @@ describe('musings cache', () => {
 
     upstream.resolve(Response.json([{ ...raw, id: 43 }]));
     await expect(waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
-    expect(await kv.get('musings:v3:1:20')).toMatchObject({
+    expect(await kv.get('musings:v4:1:20')).toMatchObject({
       items: [{ id: '43' }], fetchedAt: new Date(now()).toISOString(),
     });
   });
@@ -78,12 +78,12 @@ describe('musings cache', () => {
     expect(await fetchMusingsWithCache({ ...params, kv, fetcher, waitUntil }))
       .toMatchObject({ ...snapshot, status: 'cached', stale: false });
     await expect(waitUntil.mock.calls[0]![0]).resolves.toBeUndefined();
-    expect(await kv.get('musings:v3:1:20')).toEqual(snapshot);
+    expect(await kv.get('musings:v4:1:20')).toEqual(snapshot);
   });
 
   it.each([undefined, 'test-token'])('refreshes a five-minute-old snapshot with token %s', async (token) => {
     const kv = mockKV(snapshot);
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json([raw]));
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json([raw, { ...raw, id: 43, type: 1 }]));
     const result = await fetchMusingsWithCache({ ...params, kv, fetcher, token, baseUrl: baseUrl + '/' });
     expect(fetcher).toHaveBeenCalledOnce();
     const [url, init] = fetcher.mock.calls[0]!;
@@ -192,6 +192,57 @@ describe('musings cache', () => {
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it.each([5, 20])('uses raw page boundaries for size %i even when all notes are filtered', async (size) => {
+    const kv = mockKV();
+    const longNotes = Array.from({ length: size }, (_, i) => ({ ...raw, id: 100 + i, type: 1 }));
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ data: [raw, ...longNotes.slice(1)] }))
+      .mockResolvedValueOnce(Response.json(longNotes))
+      .mockResolvedValueOnce(Response.json([{ ...raw, id: 43 }, longNotes[0]]));
+    const fetchPage = (page: number) => fetchMusingsWithCache({ ...params, kv, fetcher, page, size });
+
+    expect(await fetchPage(1)).toMatchObject({ items: [item], page: 1, size, hasMore: true });
+    expect(await fetchPage(2)).toMatchObject({ items: [], page: 2, size, hasMore: true });
+    expect(await fetchPage(3)).toMatchObject({ items: [{ id: '43' }], page: 3, size, hasMore: false });
+    expect(await fetchPage(2)).toMatchObject({ status: 'cached', items: [], page: 2, size, hasMore: true });
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(
+      [1, 2, 3].map((page) => ({ page, size, searchText: '' })),
+    );
+  });
+
+  it('never falls back to a pre-filter KV snapshot during a timeout', async () => {
+    vi.useFakeTimers();
+    const kv = mockKV();
+    await kv.put('musings:v3:1:20', JSON.stringify({
+      ...snapshot,
+      items: [{ ...item, content: 'old long note' }],
+      fetchedAt: new Date(now()).toISOString(),
+    }));
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise<never>(() => {}));
+    const result = fetchMusingsWithCache({ ...params, kv, fetcher });
+
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(await result).toMatchObject({ status: 'fallback', stale: true, items: [], hasMore: false });
+    expect(kv.get).toHaveBeenCalledWith('musings:v4:1:20', 'json');
+  });
+
+  it('caches only sanitized flash-note output from a mixed response', async () => {
+    const kv = mockKV();
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json([
+      { ...raw, content: 'Flash <img src="x" onerror="ignored"> **note**' },
+      { ...raw, id: 43, type: 1, content: 'Long note' },
+    ]));
+    const first = await fetchMusingsWithCache({ ...params, kv, fetcher });
+    const next = await fetchMusingsWithCache({ ...params, kv, fetcher });
+
+    expect(first.items).toEqual([{ ...item,
+      content: 'Flash <img src="x" onerror="ignored"> **note**',
+      contentHtml: '<p>Flash  <strong>note</strong></p>',
+    }]);
+    expect(next).toEqual({ ...first, status: 'cached' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('serves a successful refresh even when KV reads and writes fail', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json([raw]));
     const kv = {
@@ -205,6 +256,18 @@ describe('musings cache', () => {
 it('allowlists output fields and ignores explicitly unshared, protected or recycled notes', () => {
   expect(normalizeBlinkoNotes([
     raw, { ...raw, isShare: false }, { ...raw, sharePassword: 'secret' }, { ...raw, isRecycle: true }, null, {},
+  ], baseUrl)).toEqual([item]);
+});
+
+it('publishes only numeric type 0, excluding long notes and unclassified records', () => {
+  const { type: _type, ...withoutType } = raw;
+  expect(normalizeBlinkoNotes([
+    raw,
+    { ...raw, id: 43, type: 1 },
+    { ...raw, id: 44, type: 2 },
+    { ...raw, id: 45, type: '0' },
+    { ...withoutType, id: 46 },
+    { ...raw, id: 47, type: null },
   ], baseUrl)).toEqual([item]);
 });
 
@@ -283,7 +346,7 @@ it('publishes only independent HTTPS image attachments and ignores legacy KV sna
     expect(body).not.toContain(baseUrl);
     expect(JSON.parse(body)).toMatchObject({ status: 'fresh', items: [item] });
     expect(upstream).toHaveBeenCalledOnce();
-    expect(kv.put.mock.calls.at(-1)?.[0]).toBe('musings:v3:1:20');
+    expect(kv.put.mock.calls.at(-1)?.[0]).toBe('musings:v4:1:20');
     expect(kv.put.mock.calls.at(-1)?.[1]).not.toContain(baseUrl);
   } finally {
     upstream.mockRestore();
@@ -325,7 +388,7 @@ it('binds the Cloudflare runtime context when scheduling an API refresh', async 
     expect(await response.json()).toMatchObject({ status: 'cached', items: [item] });
     expect(ctx.pending).toHaveLength(1);
     await Promise.all(ctx.pending);
-    expect(await kv.get('musings:v3:1:20')).toMatchObject({ items: [] });
+    expect(await kv.get('musings:v4:1:20')).toMatchObject({ items: [] });
   } finally {
     upstream.mockRestore();
   }
