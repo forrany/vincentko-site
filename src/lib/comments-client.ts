@@ -14,7 +14,8 @@ export function mountComments(section: HTMLElement) {
   const replyLabel = form.querySelector<HTMLElement>('[data-comment-reply-label]')!;
   const cancel = form.querySelector<HTMLButtonElement>('[data-comment-cancel]')!;
   const contact = form.querySelector<HTMLElement>('[data-comment-contact]')!;
-  const verification = form.querySelector<HTMLElement>('[data-comment-verification]')!;
+  const verification = form.querySelector<HTMLElement>('[data-comment-verification-widget]')!;
+  const verificationStatus = form.querySelector<HTMLElement>('[data-comment-verification-status]')!;
   const more = section.querySelector<HTMLButtonElement>('[data-comment-more]')!;
 
   const endpoint = '/api/comments?' + new URLSearchParams({ slug: section.dataset.slug ?? location.pathname });
@@ -31,6 +32,8 @@ export function mountComments(section: HTMLElement) {
 
   const challenge = createCommentChallenge(verification, section.dataset.siteKey ?? '', () => {
     if (attempt) attempt.token = undefined;
+  }, (loading) => {
+    verificationStatus.textContent = loading ? '正在加载人机验证…' : '';
   });
 
   try {
@@ -175,16 +178,20 @@ export function mountComments(section: HTMLElement) {
     return sessionCheck;
   }
 
+  function preloadVerification() {
+    if (submitting) return;
+    void turnstileRequired()
+      .then((required) => required && !submitting ? challenge.prepare() : undefined)
+      .catch(() => {});
+  }
+
   cancel.addEventListener('click', () => {
     selectParent();
     body.focus();
   });
   body.addEventListener('input', updateSubmit);
   form.addEventListener('focusin', (event) => {
-    if (event.target !== nick && event.target !== body) return;
-    void turnstileRequired()
-      .then((required) => required ? challenge.prepare() : undefined)
-      .catch(() => {});
+    if (event.target === nick || event.target === body) preloadVerification();
   });
   more.addEventListener('click', async () => {
     if (!nextCursor) return;
@@ -241,9 +248,14 @@ export function mountComments(section: HTMLElement) {
         const result: { error?: string } = await response.json();
         if (response.status !== 503) resetVerification();
         switch (result.error) {
-          case 'rate_limited':
-            formStatus.textContent = '评论发得有点快，请稍后再试。';
+          case 'rate_limited': {
+            const retryAfter = response.headers.get('Retry-After') ?? '';
+            const seconds = /^\d+$/.test(retryAfter) ? Number(retryAfter) : 0;
+            formStatus.textContent = Number.isSafeInteger(seconds) && seconds > 0
+              ? `评论发得有点快，请 ${seconds} 秒后再试。`
+              : '评论发得有点快，请稍后再试。';
             break;
+          }
           case 'invalid_parent':
             formStatus.textContent = '这条评论已无法回复，可取消回复后重新发布。';
             break;
@@ -294,4 +306,18 @@ export function mountComments(section: HTMLElement) {
   form.hidden = false;
   updateSubmit();
   void loadComments();
+
+  const observer = typeof IntersectionObserver === 'undefined' ? undefined : new IntersectionObserver((entries) => {
+    if (entries.some((entry) => entry.isIntersecting)) startPreload();
+  });
+  let preloadStarted = false;
+  function startPreload() {
+    if (preloadStarted) return;
+    preloadStarted = true;
+    observer?.disconnect();
+    preloadVerification();
+  }
+  observer?.observe(section);
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(startPreload, { timeout: 1000 });
+  else window.setTimeout(startPreload, 1000);
 }

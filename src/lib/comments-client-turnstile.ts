@@ -21,18 +21,18 @@ interface TurnstileAPI {
 type TurnstileWindow = Window & { turnstile?: TurnstileAPI };
 let loading: Promise<TurnstileAPI> | undefined;
 
-function loadScript() {
+function loadScriptOnce() {
   const browser = window as TurnstileWindow;
   if (browser.turnstile) return Promise.resolve(browser.turnstile);
 
-  loading ??= new Promise<TurnstileAPI>((resolve, reject) => {
+  return new Promise<TurnstileAPI>((resolve, reject) => {
     const script = document.createElement('script');
     const fail = () => {
       clearTimeout(timeout);
       script.remove();
       reject(new Error('Turnstile script unavailable'));
     };
-    const timeout = window.setTimeout(fail, 8000);
+    const timeout = window.setTimeout(fail, 15_000);
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
     script.async = true;
     script.addEventListener('error', fail, { once: true });
@@ -42,7 +42,11 @@ function loadScript() {
       resolve(browser.turnstile);
     }, { once: true });
     document.head.append(script);
-  }).catch((error) => {
+  });
+}
+
+function loadScript() {
+  loading ??= loadScriptOnce().catch(() => loadScriptOnce()).catch((error) => {
     loading = undefined;
     throw error;
   });
@@ -50,7 +54,12 @@ function loadScript() {
   return loading;
 }
 
-export function createCommentChallenge(element: HTMLElement, sitekey: string, expire: () => void) {
+export function createCommentChallenge(
+  element: HTMLElement,
+  sitekey: string,
+  expire: () => void,
+  setLoading: (loading: boolean) => void,
+) {
   let widget: Promise<{ api: TurnstileAPI; id: string }> | undefined;
   let pending: { success: (token: string) => void; fail: () => void; allowInteraction: () => void } | undefined;
 
@@ -61,7 +70,9 @@ export function createCommentChallenge(element: HTMLElement, sitekey: string, ex
 
   function prepare() {
     if (!sitekey) return Promise.reject(new Error('Missing Turnstile site key'));
-    widget ??= loadScript().then((api) => {
+    if (widget) return widget;
+    setLoading(true);
+    widget = loadScript().then((api) => {
       const id = api.render(element, {
         sitekey,
         action: 'comment_submit',
@@ -80,12 +91,13 @@ export function createCommentChallenge(element: HTMLElement, sitekey: string, ex
     }).catch((error) => {
       widget = undefined;
       throw error;
-    });
+    }).finally(() => setLoading(false));
     return widget;
   }
 
   async function execute() {
     const { api, id } = await prepare();
+    setLoading(true);
     return new Promise<string>((resolve, reject) => {
       let timeout = window.setTimeout(fail, 15_000);
       pending = {
@@ -101,6 +113,7 @@ export function createCommentChallenge(element: HTMLElement, sitekey: string, ex
           reject(new Error('Turnstile challenge failed'));
         },
         allowInteraction() {
+          setLoading(false);
           clearTimeout(timeout);
           timeout = window.setTimeout(fail, 270_000);
         },
@@ -110,7 +123,7 @@ export function createCommentChallenge(element: HTMLElement, sitekey: string, ex
       } catch {
         fail();
       }
-    });
+    }).finally(() => setLoading(false));
   }
 
   return {
