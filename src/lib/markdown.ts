@@ -1,5 +1,6 @@
 import type { Nodes, Root } from 'hast';
 import rehypeRaw from 'rehype-raw';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import type { Transformer } from 'unified';
 
 export function isExternalUrl(src: string): boolean {
@@ -47,5 +48,49 @@ function demoteH1(node: Nodes): void {
 export function rehypeDemoteH1(): Transformer<Root, Root> {
   return (tree) => {
     demoteH1(tree);
+  };
+}
+
+export function rehypeSafeMarkdown({ preview = false } = {}): Transformer<Root, Root> {
+  const sanitize = rehypeSanitize({
+    ...defaultSchema,
+    attributes: {
+      ...defaultSchema.attributes,
+      img: [...(defaultSchema.attributes?.img ?? []), 'width', 'height', 'loading', 'referrerPolicy'],
+      pre: ['className', 'style', 'tabIndex'],
+      span: ['className', 'style'],
+    },
+    strip: ['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'form', 'template'],
+  });
+  return (tree) => {
+    const filterStyles = (node: Nodes) => {
+      if (node.type === 'element' && typeof node.properties.style === 'string') {
+        const color = /^(?:color|background-color|--shiki-(?:light|dark)(?:-bg)?):\s*#[a-f0-9]{3,8}$/i;
+        const font = /^font-(?:style:\s*italic|weight:\s*(?:bold|[1-9]00))$/i;
+        const style = node.properties.style.split(';').map((item) => item.trim())
+          .filter((item) => color.test(item) || font.test(item)).join(';');
+        if (style) node.properties.style = style;
+        else delete node.properties.style;
+      }
+      if ('children' in node) node.children.forEach(filterStyles);
+    };
+    filterStyles(tree);
+    const root = sanitize(tree);
+    const applyPolicy = (node: Nodes) => {
+      if (node.type === 'element') {
+        const { id } = node.properties;
+        if (typeof id === 'string' && /^user-content-user-content-fn(?:ref)?-[\w-]+$/.test(id)) {
+          node.properties.id = id.slice('user-content-'.length);
+        }
+        if (preview) {
+          delete node.properties.src;
+          delete node.properties.srcSet;
+          delete node.properties.href;
+        }
+      }
+      if ('children' in node) node.children.forEach(applyPolicy);
+    };
+    applyPolicy(root);
+    return root;
   };
 }

@@ -38,6 +38,7 @@
     "remark-rehype": "^11.1.2",
     "tailwindcss": "^4.3.5",
     "unified": "^11.0.5",
+    "yaml": "^2.9.1",
     "zod": "^3.25.76"
   },
   "devDependencies": {
@@ -49,8 +50,7 @@
     "turndown": "^7.2.5",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "wrangler": "4.59.2",
-    "yaml": "^2.9.1"
+    "wrangler": "4.59.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": ["esbuild", "sharp", "workerd"]

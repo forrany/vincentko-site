@@ -54,27 +54,33 @@ export function nowSeconds() {
   return Math.floor(Date.now() / 1000);
 }
 
-export async function readJson(request: Request): Promise<Record<string, unknown> | Response> {
+export async function readJson(request: Request, maxBytes = MAX_BYTES): Promise<Record<string, unknown> | Response> {
   if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
     return problem('unsupported_media_type', 415);
   }
-  if (Number(request.headers.get('content-length')) > MAX_BYTES) return problem('request_too_large', 413);
+  if (Number(request.headers.get('content-length')) > maxBytes) return problem('request_too_large', 413);
   if (!request.body) return problem('invalid_json', 400);
   const reader = request.body.getReader();
-  const buffer = new Uint8Array(MAX_BYTES);
+  const chunks: Uint8Array[] = [];
   let size = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (size + value.length > MAX_BYTES) {
+      if (size + value.length > maxBytes) {
         await reader.cancel().catch(() => {});
         return problem('request_too_large', 413);
       }
-      buffer.set(value, size);
+      chunks.push(value);
       size += value.length;
     }
-    const input: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size)));
+    const buffer = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      buffer.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const input: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(buffer));
     if (!input || typeof input !== 'object' || Array.isArray(input)) return problem('invalid_json', 400);
     return input as Record<string, unknown>;
   } catch {

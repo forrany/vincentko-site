@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import Articles from './Articles';
 
 type State = 'pending' | 'published';
 interface Item {
@@ -32,6 +33,7 @@ export default function AdminPanel({ login, csrf }: { login: string; csrf: strin
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const replyBox = useRef<HTMLTextAreaElement>(null);
+  const leaveArticles = useRef(() => true);
 
   async function send(path: string, method: 'POST' | 'DELETE', input: object = {}) {
     const response = await fetch(path, {
@@ -121,6 +123,7 @@ export default function AdminPanel({ login, csrf }: { login: string; csrf: strin
   }
 
   async function logout() {
+    if (!leaveArticles.current()) return;
     setBusy(true);
     setError('');
     try {
@@ -143,7 +146,7 @@ export default function AdminPanel({ login, csrf }: { login: string; csrf: strin
       </header>
       <nav class="admin-nav" aria-label="后台导航">
         <button type="button" aria-current={section === 'comments' ? 'page' : undefined} disabled={busy}
-          onClick={() => { setSection('comments'); recordActivity(); }}>评论</button>
+          onClick={() => { if (leaveArticles.current()) { setSection('comments'); recordActivity(); } }}>评论</button>
         <button type="button" aria-current={section === 'articles' ? 'page' : undefined} disabled={busy}
           onClick={() => { setSection('articles'); recordActivity(); }}>文章</button>
       </nav>
@@ -152,10 +155,7 @@ export default function AdminPanel({ login, csrf }: { login: string; csrf: strin
         {error && <p role="alert" class="admin-feedback">{error}</p>}
         {notice && <p role="status" class="admin-feedback">{notice}</p>}
         {section === 'articles' ? (
-          <section class="admin-sheet">
-            <h2>文章</h2>
-            <p>文章管理尚未开放。</p>
-          </section>
+          <Articles csrf={csrf} leave={leaveArticles} />
         ) : (
           <>
             <div class="admin-toolbar">

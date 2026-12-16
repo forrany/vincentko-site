@@ -59,6 +59,9 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
       zod:
         specifier: ^3.25.76
         version: 3.25.76
@@ -90,9 +93,6 @@ importers:
       wrangler:
         specifier: 4.59.2
         version: 4.59.2(@cloudflare/workers-types@4.20260702.1)
-      yaml:
-        specifier: ^2.9.1
-        version: 2.9.1
 
 packages:
 

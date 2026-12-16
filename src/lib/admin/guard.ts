@@ -24,17 +24,17 @@ export function methodNotAllowed(allow: string) {
 }
 
 export function sessionRoute(method: string, handler: (context: Context, config: AdminConfig, now: number,
-  session: Session, input: Record<string, unknown>) => Promise<Response>, touch = true): APIRoute {
+  session: Session, input: Record<string, unknown>) => Promise<Response>, touch = true, maxBytes?: number): APIRoute {
   return adminRoute(method, async (context, config, now) => {
     const { request } = context;
     const session = await readSession(request, config, now);
     if (!session) return Response.json({ error: 'unauthorized' }, { status: 401 });
     if (method === 'GET') return handler(context, config, now, session, {});
     if (!await validCsrf(request, config, session)) return Response.json({ error: 'forbidden' }, { status: 403 });
-    const input = await readJson(request);
+    const input = await readJson(request, maxBytes);
     if (input instanceof Response) return input;
     const response = await handler(context, config, now, session, input);
-    if (touch && response.ok) await readSession(request, config, now, true);
+    if (touch && response.ok) await readSession(request, config, now, true).catch(() => {});
     return response;
   });
 }
@@ -46,7 +46,7 @@ export function adminHeaders(response: Response, page: boolean) {
   headers.set('Referrer-Policy', 'no-referrer');
   if (page) {
     headers.set('X-Frame-Options', 'DENY');
-    headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    headers.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   }
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

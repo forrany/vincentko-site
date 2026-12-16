@@ -1,11 +1,18 @@
 import type { APIRoute } from 'astro';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { parsePost, serializePost } from '../src/lib/admin/post-source';
+import { githubPosts } from '../src/lib/admin/post-git';
+import { createDraft, listPosts } from '../src/lib/admin/post-api';
+import { drafts } from '../src/lib/admin/post-drafts';
+import { slugKey, validateForPublish } from '../src/lib/admin/post-input';
+import { previewMarkdown } from '../src/lib/admin/post-preview';
+import { DELETE as draftDelete, PUT as draftPut } from '../src/pages/api/admin/drafts/[id]';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { finishGithub } from '../src/lib/admin/auth';
 import { adminConfig, type AdminEnv } from '../src/lib/admin/config';
 import { adminHeaders } from '../src/lib/admin/guard';
-import { csrfToken, FLOW_COOKIE, hash, IDLE_SECONDS, readSession, SESSION_COOKIE } from '../src/lib/admin/session';
+import { createSession, csrfToken, FLOW_COOKIE, hash, IDLE_SECONDS, readSession, SESSION_COOKIE } from '../src/lib/admin/session';
 import { GET as legacy } from '../src/pages/api/admin/comments';
 import { POST as activity } from '../src/pages/api/admin/auth/activity';
 import { GET as start } from '../src/pages/api/admin/auth/github';
@@ -19,7 +26,96 @@ const now = 1_800_000_000;
 let sql: DatabaseSync;
 let env: AdminEnv;
 let config: NonNullable<ReturnType<typeof adminConfig>>;
-const migrations = ['0001_comments', '0002_admin'].map((name) => readFileSync(`migrations/${name}.sql`, 'utf8'));
+const migrations = ['0001_comments', '0002_admin', '0003_post_drafts'].map((name) => readFileSync(`migrations/${name}.sql`, 'utf8'));
++
+describe('Phase 4 articles', () => {
+  it('round-trips every local Markdown article and retains old timestamp text after a field edit', () => {
+    for (const filename of readdirSync('src/content/posts').filter((name) => name.endsWith('.md'))) {
+      const source = readFileSync('src/content/posts/' + filename, 'utf8');
+      const post = parsePost(source);
+      expect(post.readOnly, filename).toBe(false);
+      expect(serializePost(post.frontmatter, post.body, source), filename).toBe(source);
+      const changed = serializePost({ ...post.frontmatter, title: '修改后的标题' }, post.body, source);
+      expect(parsePost(changed).frontmatter.updatedAt).toBe(post.frontmatter.updatedAt);
+    }
+    const source = '---\r\ntitle: old\r\ncustom: { nested: true }\r\npublishedAt: 2023-06-11T15:55:43.437084336Z\r\n---\r\n正文';
+    const post = parsePost(source);
+    expect(serializePost({ ...post.frontmatter, title: 'new' }, post.body, source))
+      .toBe(source.replace('title: old', 'title: new'));
+    expect(parsePost('---\na: &x value\nb: *x\n---\ntext').readOnly).toBe(true);
+    expect(slugKey('中.A-e\u0301')).toBe('中.A-é');
+    expect(slugKey('../unsafe')).toBeUndefined();
+    expect(validateForPublish({ title: '未来', slug: '未来', publishedAt: '2999-01-01' })).toBeUndefined();
+  });
+
+  it('reads only regular .md blobs, merges the draft, and checks route and filename collisions', async () => {
+    const sha = 'a'.repeat(40);
+    const safePath = 'src/content/posts/中文.A.md';
+    const source = '---\ntitle: 原文\nslug: 原文.A\npublishedAt: 2023-01-01\n---\n原始正文';
+    const entry = { path: safePath, mode: '100644', type: 'blob', sha };
+    const github = vi.fn<typeof fetch>(async (url, init) => {
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer mock-token');
+      switch (String(url)) {
+        case 'https://api.github.com/repositories/1488290627':
+          return Response.json({ id: 1488290627, full_name: 'forrany/vincentko-site' });
+        case 'https://api.github.com/repos/forrany/vincentko-site/git/trees/main?recursive=1':
+          return Response.json({ truncated: false, tree: [entry,
+            { ...entry, path: 'src/content/posts/link.md', mode: '120000' },
+            ...['../x.md', 'sub/x.md', 'x.MD', 'x.mdx'].map((path) => ({ ...entry, path: 'src/content/posts/' + path })),
+          ] });
+        case 'https://api.github.com/repos/forrany/vincentko-site/git/blobs/' + sha:
+          return Response.json({ sha, encoding: 'base64', size: Buffer.byteLength(source), content: Buffer.from(source).toString('base64') });
+        default:
+          throw new Error('unexpected request');
+      }
+    });
+    vi.stubGlobal('fetch', github);
+    try {
+      const cookie = await createSession(config, { id: config.ownerId, login: 'owner' }, 'mock-token', now + 3600, now, null);
+      const req = request('/admin', { headers: { cookie } });
+      const session = (await readSession(req, config, now))!;
+      const repo = await githubPosts(config.repoId, 'mock-token', github);
+      expect(repo.files.map(({ path }) => path)).toEqual([safePath]);
+      const postId = repo.files[0]!.id;
+      const init = await createDraft(config, session, { postId }, now);
+      expect(init.status).toBe(201);
+      const { id } = await init.json();
+      expect((await listPosts(repo, drafts(config), 1, '')).items).toMatchObject([{ blobSha: sha, draftId: id, hasDraftChanges: true, revision: 1 }]);
+      for (const slug of ['中文.A', '原文.A', 'link']) {
+        const rejected = await createDraft(config, session, { frontmatter: { slug }, body: '' }, now);
+        expect(rejected.status, slug).toBe(409);
+      }
+      const headers = { cookie, origin, 'content-type': 'application/json', 'x-csrf-token': await csrfToken(config, session) };
+      const legacyUpdate = { frontmatter: { title: '本地', slug: '原文.A' }, body: '草稿正文', revision: 1 };
+      const update = async (method: string, input: object, options = headers) => {
+        const req = request('/api/admin/drafts/' + id, { method, headers: options, body: JSON.stringify(input) });
+        const context = { request: req, url: new URL(req.url), params: { id }, locals: { runtime: { env } } };
+        return adminHeaders(await (method === 'PUT' ? draftPut : draftDelete)(context as unknown as Parameters<APIRoute>[0]), false);
+      };
+      expect((await update('PUT', legacyUpdate, { ...headers, origin: 'https://example.org' })).status).toBe(403);
+      const saved = await update('PUT', legacyUpdate);
+      expect(saved.headers.get('cache-control')).toContain('no-store');
+      expect(await saved.json()).toMatchObject({ revision: 2, body: '草稿正文' });
+      const stale = await update('PUT', legacyUpdate);
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ current: { revision: 2, body: '草稿正文' } });
+      expect(await drafts({ ...config, ownerId: config.ownerId + 1 }).get(id)).toBeNull();
+      expect((await update('DELETE', { revision: 2 })).status).toBe(200);
+      expect(await drafts(config).get(id)).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('sanitizes Markdown preview and represents Halo text, tables, and images without fetching assets', async () => {
+    const html = await previewMarkdown('# 标题\n\n<script>alert(1)</script>\n\n<img src="https://example.org/x" onerror="alert(1)" alt="图">\n\n[危险](javascript:alert(1))\n\n| A |\n| - |\n| B |');
+    expect(html).toContain('<h2>标题</h2>');
+    expect(html).toContain('<img alt="图"');
+    expect(html).toContain('<table>');
+    expect(html).not.toMatch(/<script|onerror|javascript:|(?:src|href)=/i);
+    expect(readFileSync('src/components/admin/Articles.tsx', 'utf8')).toContain('sandbox=""');
+  });
+});
 
 function statement(db: DatabaseSync, query: string, parameters: SQLInputValue[] = []) {
   return {

@@ -5,7 +5,7 @@ import mdx from '@astrojs/mdx';
 import preact from '@astrojs/preact';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
-import { rehypeDemoteH1, rehypeExternalImageNoReferrer } from './src/lib/markdown';
+import { rehypeDemoteH1, rehypeExternalImageNoReferrer, rehypeSafeMarkdown } from './src/lib/markdown';
 
 // https://astro.build/config
 export default defineConfig({
@@ -24,7 +24,7 @@ export default defineConfig({
     plugins: [tailwindcss()],
   },
   markdown: {
-    rehypePlugins: [rehypeExternalImageNoReferrer, rehypeDemoteH1],
+    rehypePlugins: [rehypeExternalImageNoReferrer, rehypeSafeMarkdown, rehypeDemoteH1],
     shikiConfig: {
       themes: {
         light: 'github-light',

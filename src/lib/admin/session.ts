@@ -84,6 +84,18 @@ export async function readSession(request: Request, config: AdminConfig, now: nu
   return config.db.prepare(`SELECT ${columns} FROM admin_sessions WHERE ${condition}`).bind(...values).first<Session>();
 }
 
+export async function githubToken(config: AdminConfig, session: Session) {
+  const row = await config.db.prepare('SELECT token_cipher, iv FROM admin_sessions WHERE sid_hash = ? AND github_user_id = ?')
+    .bind(session.sid_hash, config.ownerId).first<{ token_cipher: string; iv: string }>();
+  if (!row) throw new Error('session_expired');
+  const decode = (value: string) => Uint8Array.from(atob(value.replaceAll('-', '+').replaceAll('_', '/')),
+    (char) => char.charCodeAt(0));
+  const decrypted = await crypto.subtle.decrypt({
+    name: 'AES-GCM', iv: decode(row.iv), additionalData: encoder.encode(`${session.sid_hash}:${config.ownerId}`),
+  }, await tokenKey(config.sessionSecret), decode(row.token_cipher));
+  return new TextDecoder().decode(decrypted);
+}
+
 export async function csrfToken(config: AdminConfig, session: Session) {
   const key = await crypto.subtle.importKey('raw', encoder.encode(config.sessionSecret),
     { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
