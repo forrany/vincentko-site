@@ -40,15 +40,24 @@ export function drafts({ db, ownerId }: AdminConfig) {
         .bind(crypto.randomUUID(), ownerId, input.slug, base?.path ?? null, base?.sha ?? null,
           JSON.stringify(input.frontmatter), input.body, now).first<DraftRow>());
     },
-    async update(id: string, revision: number, input: DraftInput, now: number) {
+    async update(id: string, revision: number, input: DraftInput, now: number, path: string | null) {
       return unwrap(await db.prepare(`UPDATE post_drafts SET slug_key = ?, frontmatter_json = ?, body = ?,
         revision = revision + 1, updated_s = ? WHERE id = ? AND owner_id = ? AND revision = ?
-        AND NOT EXISTS (SELECT 1 FROM post_drafts WHERE slug_key = ? AND id <> ?) RETURNING *`)
-        .bind(input.slug, JSON.stringify(input.frontmatter), input.body, now, id, ownerId, revision, input.slug, id).first<DraftRow>());
+        AND git_path IS ? AND NOT EXISTS (SELECT 1 FROM post_drafts WHERE slug_key = ? AND id <> ?)
+        AND NOT EXISTS (SELECT 1 FROM publish_jobs WHERE draft_id = ? AND status IN ('submitted', 'unknown')) RETURNING *`)
+        .bind(input.slug, JSON.stringify(input.frontmatter), input.body, now, id, ownerId, revision, path, input.slug, id, id)
+        .first<DraftRow>());
     },
     async delete(id: string, revision: number) {
-      return db.prepare('DELETE FROM post_drafts WHERE id = ? AND owner_id = ? AND revision = ? RETURNING id')
-        .bind(id, ownerId, revision).first<{ id: string }>();
+      return db.prepare(`DELETE FROM post_drafts WHERE id = ? AND owner_id = ? AND revision = ?
+        AND NOT EXISTS (SELECT 1 FROM publish_jobs WHERE draft_id = ? AND status IN ('submitted', 'unknown')) RETURNING id`)
+        .bind(id, ownerId, revision, id).first<{ id: string }>();
+    },
+    async rebase(draft: Draft, blob: string | null, now: number) {
+      return unwrap(await db.prepare(`UPDATE post_drafts SET base_blob_sha = ?, revision = revision + 1, updated_s = ?
+        WHERE owner_id = ? AND id = ? AND revision = ? AND git_path IS ? AND base_blob_sha IS ?
+        AND NOT EXISTS (SELECT 1 FROM publish_jobs WHERE draft_id = ? AND status IN ('submitted', 'unknown')) RETURNING *`)
+        .bind(blob, now, ownerId, draft.id, draft.revision, draft.path, draft.baseBlobSha, draft.id).first<DraftRow>());
     },
   };
 }

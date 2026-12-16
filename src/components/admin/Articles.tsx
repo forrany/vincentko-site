@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Draft } from '../../lib/admin/post-drafts';
 import { fields, shanghaiDate, shanghaiDisplay, type Frontmatter } from '../../lib/admin/post-input';
+import type { Action, publicJob, Status } from '../../lib/admin/publication-store';
 
 const API = '/api/admin';
 const labels = {
@@ -16,17 +17,35 @@ const messages: Record<string, string> = {
   request_too_large: '草稿超过请求大小限制。',
   draft_not_found: '该草稿已删除。',
   post_read_only: '源文件的 frontmatter 无法安全解析。',
+  invalid_publication: '请检查标题、别名和文章字段，发布时间不能晚于当前时间。',
+  blob_conflict: 'main 上的源文件已变更或路径已被占用。请重新读取后比较。',
+  publication_conflict: '草稿已变更或该路径有待核实的提交。请重新读取后比较。',
+  publication_pending: '该文章有待核实的提交，请先查看发布状态。',
+  revision_conflict: '草稿版本已变更，请重新打开文章。',
+  github_rejected: 'GitHub 拒绝了提交，请检查应用授权后重新确认。',
+  not_on_main: 'main 上没有可下线的公开文章。',
+  write_uncertain: '提交待核实，可以重新查证。',
+  workflow_failed: '对应提交的 Actions 运行失败，请打开运行记录。',
+  verification_timeout: '正式域名核验超时，可以重新检查。',
 };
+const statusText: Record<Status, string> = {
+  submitted: '已提交请求', unknown: '提交待核实', waiting_build: '等待构建', building: '构建中',
+  deploying: '部署中', verifying: '核验中', published: '已上线', unpublished: '已下线',
+  failed: '失败', timeout_unknown: '核验超时', superseded: '已被替代',
+};
+type Publication = ReturnType<typeof publicJob>;
 type Work = { slug: string; title: string };
 type DraftText = { frontmatter: Frontmatter; body: string };
-type Detail = DraftText & { id: string; path: string | null; blobSha: string | null; readOnly: boolean; draft: Draft | null };
+type Detail = DraftText & { id: string; path: string | null; blobSha: string | null; readOnly: boolean;
+  draft: Draft | null; publication?: Publication | null; onlineVersion?: Publication | null };
 type Item = { id: string; title?: string; slug?: string; path: string | null; blobSha: string | null;
   onlineDraft: boolean | null; hasDraftChanges: boolean; revision: number | null; draftUpdatedAt: number | null;
-  summary?: string; tags?: string[]; category?: string; publishedAt?: string; updatedAt?: string; readOnly: boolean };
+  summary?: string; tags?: string[]; category?: string; publishedAt?: string; updatedAt?: string; readOnly: boolean;
+  publication?: Publication | null };
 type Page = { items: Item[]; page: number; total: number; works: Work[] };
 
 class AdminError extends Error {
-  constructor(readonly data: { error?: string; current?: Draft }) {
+  constructor(readonly data: { error?: string; current?: Draft; publication?: Publication }) {
     super(messages[data.error ?? ''] ?? '操作失败，请重试。');
   }
 }
@@ -77,6 +96,28 @@ export default function Articles({ csrf, leave }: { csrf: string; leave: { curre
 
   useEffect(() => () => pending.current?.abort(), []);
 
+  const activeJobs = JSON.stringify(page?.items.flatMap(({ publication }) =>
+    publication?.nextPollMs ? [[publication.id, publication.nextPollMs]] : []) ?? []);
+  useEffect(() => {
+    if (detail) return;
+    const controller = new AbortController();
+    const timers = new Map<string, number>();
+    function poll(id: string, delay: number) {
+      timers.set(id, window.setTimeout(() => {
+        void request<Publication>(csrf, '/publications/' + id, 'GET', undefined, controller.signal).then((publication) => {
+          if (controller.signal.aborted) return;
+          setPage((current) => current && { ...current, items: current.items.map((item) =>
+            item.publication?.id === id ? { ...item, publication } : item) });
+          if (publication.nextPollMs) poll(id, publication.nextPollMs);
+        }).catch(() => {
+          if (!controller.signal.aborted) poll(id, Math.min(60_000, delay * 2));
+        });
+      }, delay));
+    }
+    for (const [id, delay] of JSON.parse(activeJobs) as [string, number][]) poll(id, delay);
+    return () => { controller.abort(); timers.forEach((timer) => window.clearTimeout(timer)); };
+  }, [csrf, activeJobs, detail]);
+
   async function open(id: string) {
     pending.current?.abort();
     const controller = new AbortController();
@@ -112,7 +153,8 @@ export default function Articles({ csrf, leave }: { csrf: string; leave: { curre
       {page?.items.map((item) => <li key={item.id} class="admin-sheet admin-post-item">
         <div>
           <strong>{item.title || item.slug || item.path || '未命名草稿'}</strong>
-          <p class="admin-meta"><span>{item.onlineDraft === false ? '已上线' : item.onlineDraft ? 'Git 中的草稿' : '未上线'}</span>
+          <p class="admin-meta"><span>{item.onlineDraft === false ? 'main 公开' : item.onlineDraft ? 'main 草稿' : '未提交'}</span>
+            {item.publication && <span>{statusText[item.publication.status]}{item.publication.viaNewer && ' · 随新版上线'}</span>}
             {item.hasDraftChanges && <span>未发布改动 · r{item.revision}</span>}
             {item.readOnly && <span>只读</span>}
             {item.blobSha && <span title={item.blobSha}>Git {item.blobSha.slice(0, 8)}</span>}
@@ -139,6 +181,13 @@ function Editor({ csrf, detail, works, close, leave }: {
   csrf: string; detail: Detail; works: Work[]; close: () => void; leave: { current: () => boolean };
 }) {
   const [saved, setSaved] = useState(detail.draft);
+  const [main, setMain] = useState(detail);
+  const [publication, setPublication] = useState(detail.publication);
+  const [verified, setVerified] = useState(detail.onlineVersion);
+  const [publicationError, setPublicationError] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ action: Action; latest: Detail; requestId: string; rebase: boolean }>();
+  const refreshedJob = useRef(detail.publication?.committed ? detail.publication.id : undefined);
   const [text, setText] = useState(() => payload(detail.draft ?? detail));
   const [confirmed, setConfirmed] = useState(() => JSON.stringify(text));
   const dirty = JSON.stringify(text) !== confirmed;
@@ -151,7 +200,8 @@ function Editor({ csrf, detail, works, close, leave }: {
   const [tagsVersion, setTagsVersion] = useState(0);
   const mounted = useRef(true);
   const busy = useRef(false);
-  const locked = !!(saved?.path || (!saved && detail.path));
+  const writePending = publication?.status === 'submitted' || publication?.status === 'unknown';
+  const locked = !!(saved?.path || (!saved && main.path));
   const readOnly = detail.readOnly && !saved;
 
   useEffect(() => {
@@ -167,8 +217,128 @@ function Editor({ csrf, detail, works, close, leave }: {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty, saving, leave]);
 
+  const jobId = publication?.id;
+  const nextPollMs = publication?.nextPollMs;
+  useEffect(() => {
+    if (publication?.status === 'published' || publication?.status === 'unpublished') setVerified(publication);
+    if (publication?.status === 'superseded') setVerified(undefined);
+  }, [publication]);
+  async function checkPublication(id: string, signal?: AbortSignal) {
+    return request<Publication>(csrf, '/publications/' + id, 'GET', undefined, signal);
+  }
+  useEffect(() => {
+    if (!jobId || !nextPollMs) return;
+    const controller = new AbortController();
+    let timer: number;
+    function poll(delay: number) {
+      timer = window.setTimeout(() => {
+        void checkPublication(jobId!, controller.signal).then((job) => {
+          if (controller.signal.aborted) return;
+          setPublication(job);
+          setPublicationError('');
+          if (job.nextPollMs) poll(job.nextPollMs);
+        }).catch((error) => {
+          if (controller.signal.aborted) return;
+          setPublicationError(errorText(error));
+          poll(Math.min(delay * 2, 60_000));
+        });
+      }, delay);
+    }
+    poll(nextPollMs);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [csrf, jobId, nextPollMs]);
+
+  useEffect(() => {
+    if (!publication?.committed || !saved || refreshedJob.current === publication.id) return;
+    const controller = new AbortController();
+    void request<Detail>(csrf, '/posts/' + saved.id, 'GET', undefined, controller.signal).then((fresh) => {
+      if (controller.signal.aborted) return;
+      refreshedJob.current = publication.id;
+      setMain(fresh);
+      setSaved((old) => old?.id === fresh.draft?.id && old?.revision === fresh.draft?.revision ? fresh.draft : old);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [csrf, jobId, publication?.committed, saved?.id, nextPollMs]);
+
+  async function review(action: Action) {
+    if (busy.current || dirty || writePending) return;
+    busy.current = true;
+    setPublishing(true);
+    setPublicationError('');
+    try {
+      const latest = saved?.path || main.blobSha
+        ? await request<Detail>(csrf, '/posts/' + (saved?.id ?? main.id)) : main;
+      if (!mounted.current) return;
+      setMain(latest);
+      if (saved && latest.draft && latest.draft.revision !== saved.revision) throw new AdminError({ error: 'revision_conflict' });
+      const rebase = !!saved && (saved.baseBlobSha !== latest.blobSha ||
+        (saved.revision === publication?.revision && (
+          publication.status === 'failed' || publication.status === 'superseded' ||
+          (publication.action === 'unpublish' && action === 'publish'))));
+      setConfirmation({ action, latest, requestId: crypto.randomUUID(), rebase });
+    } catch (error) {
+      if (mounted.current) setPublicationError(errorText(error));
+    } finally {
+      busy.current = false;
+      if (mounted.current) setPublishing(false);
+    }
+  }
+
+  async function publish() {
+    if (!confirmation || dirty || busy.current) return;
+    busy.current = true;
+    setPublishing(true);
+    setPublicationError('');
+    const { action, latest, requestId, rebase } = confirmation;
+    try {
+      let draft = saved;
+      if (!draft) {
+        draft = await request<Draft>(csrf, '/drafts', 'POST', { postId: latest.id });
+      } else if (rebase) {
+        draft = await request<Draft>(csrf, '/publications/rebase', 'POST',
+          { draftId: draft.id, revision: draft.revision, blobSha: latest.blobSha });
+      }
+      if (!mounted.current) return;
+      setSaved(draft);
+      setConfirmation({ ...confirmation, rebase: false });
+      const result = await request<Publication>(csrf, '/publications', 'POST',
+        { draftId: draft.id, revision: draft.revision, action, requestId });
+      if (!mounted.current) return;
+      setPublication(result);
+      setConfirmation(undefined);
+    } catch (error) {
+      if (!mounted.current) return;
+      if (error instanceof AdminError && error.data.publication) {
+        setPublication(error.data.publication);
+        setConfirmation(undefined);
+      }
+      setPublicationError(errorText(error));
+    } finally {
+      busy.current = false;
+      if (mounted.current) setPublishing(false);
+    }
+  }
+
+  async function refreshPublication() {
+    if (!publication || busy.current) return;
+    busy.current = true;
+    setPublishing(true);
+    setPublicationError('');
+    try {
+      const result = publication.status === 'unknown'
+        ? await request<Publication>(csrf, '/publications/' + publication.id + '/reconcile', 'POST', {})
+        : await checkPublication(publication.id);
+      if (mounted.current) setPublication(result);
+    } catch (error) {
+      if (mounted.current) setPublicationError(errorText(error));
+    } finally {
+      busy.current = false;
+      if (mounted.current) setPublishing(false);
+    }
+  }
+
   async function save(copy = false) {
-    if (busy.current || readOnly) return;
+    if (busy.current || readOnly || writePending) return;
     busy.current = true;
     setSaving(true);
     setError('');
@@ -206,10 +376,10 @@ function Editor({ csrf, detail, works, close, leave }: {
   }
 
   useEffect(() => {
-    if (!dirty || saving || conflict || error || readOnly) return;
+    if (!dirty || saving || publishing || writePending || confirmation || conflict || error || readOnly) return;
     const timer = window.setTimeout(() => { void save(); }, 1000);
     return () => window.clearTimeout(timer);
-  }, [text, dirty, saving, conflict, error, readOnly]);
+  }, [text, dirty, saving, publishing, writePending, confirmation, conflict, error, readOnly]);
 
   useEffect(() => {
     if (!preview) return;
@@ -223,7 +393,7 @@ function Editor({ csrf, detail, works, close, leave }: {
   }, [preview, csrf, text.body]);
 
   async function discard() {
-    if (!saved || busy.current || !window.confirm('确定删除这份草稿？')) return;
+    if (!saved || busy.current || writePending || !window.confirm('确定删除这份草稿？')) return;
     busy.current = true;
     setSaving(true);
     setError('');
@@ -257,9 +427,36 @@ function Editor({ csrf, detail, works, close, leave }: {
       <button class="admin-action" onClick={() => { if (leave.current()) close(); }}>返回列表</button>
     </div>
     {readOnly && <p class="admin-feedback">源文件无法安全编辑，仅供查看。</p>}
-    {locked && <p class="admin-meta">{saved?.path ?? detail.path} · 已有文章的别名已锁定</p>}
-    {detail.blobSha && saved?.baseBlobSha && detail.blobSha !== saved.baseBlobSha
-      && <p class="admin-feedback">Git 原文自草稿建立后已有更新。</p>}
+    {locked && <p class="admin-meta">{saved?.path ?? main.path} · 已有文章的别名已锁定</p>}
+    <section class="admin-publication" aria-label="发布状态">
+      <p class="admin-meta">
+        <span>线上版本 · {verified?.status === 'published' ? `r${verified.revision} 已核验`
+          : verified?.status === 'unpublished' ? '已核验下线' : main.blobSha ? '等待核验或暂无核验记录' : '暂无'}</span>
+        {(dirty || (saved && saved.revision !== saved.publishedRevision)) && <span>有未发布改动</span>}
+      </p>
+      {publishing && <p role="status" class="admin-meta">正在处理发布请求…</p>}
+      {publication && <p class="admin-meta" role="status">
+        <span>最近{publication.action === 'publish' ? '发布' : '下线'} · {statusText[publication.status]}</span>
+        {publication.viaNewer && <span>{publication.action === 'publish' ? '随新版上线' : '随新版下线'}</span>}
+        {publication.actionsUrl && <a href={publication.actionsUrl} target="_blank" rel="noreferrer">Actions 运行 #{publication.runAttempt}</a>}
+      </p>}
+      {publication?.error && <p class="admin-feedback">{messages[publication.error] ?? '发布状态暂不可用。'}</p>}
+      {publicationError && publicationError !== messages[publication?.error ?? ''] && <p class="admin-feedback" role="alert">{publicationError}</p>}
+      <div class="admin-actions">
+        {saved && <button class="admin-action admin-primary" disabled={dirty || saving || publishing || writePending || !!conflict || !!confirmation
+          || (publication?.action === 'publish' && publication.revision === saved.revision
+            && !['failed', 'superseded'].includes(publication.status))}
+          onClick={() => void review('publish')}>{publication?.status === 'failed' && publication.action === 'publish' ? '重新读取并确认发布' : '发布'}</button>}
+        {main.blobSha && main.frontmatter.draft !== true && !readOnly && <button class="admin-action"
+          disabled={dirty || saving || publishing || writePending || !!conflict || !!confirmation}
+          onClick={() => void review('unpublish')}>{publication?.status === 'failed' && publication.action === 'unpublish' ? '重新读取并确认下线' : '下线'}</button>}
+        {publication && !publication.nextPollMs && <button class="admin-action" disabled={publishing}
+          onClick={() => void refreshPublication()}>{publication.status === 'unknown' ? '查证提交' : '刷新发布状态'}</button>}
+      </div>
+    </section>
+    {confirmation && <PublicationConfirmation action={confirmation.action} latest={confirmation.latest}
+      draft={saved ?? text} rebase={confirmation.rebase} disabled={publishing || dirty}
+      error={publicationError} cancel={() => setConfirmation(undefined)} confirm={() => void publish()} />}
     {error && <p class="admin-feedback" role="alert">{error}</p>}
     <div class="admin-editor-fields">
       {fields.map((field) => {
@@ -315,10 +512,49 @@ function Editor({ csrf, detail, works, close, leave }: {
       </div>
     </div>}
     <div class="admin-actions admin-editor-tabs">
-      {!readOnly && <button class="admin-action admin-primary" disabled={saving || !!conflict || (!!saved && !dirty)}
+      {!readOnly && <button class="admin-action admin-primary" disabled={saving || publishing || writePending || !!confirmation || !!conflict || (!!saved && !dirty)}
         onClick={() => void save()}>保存草稿</button>}
-      {saved && <button class="admin-action" disabled={saving || !!conflict} onClick={() => void discard()}>删除草稿</button>}
+      {saved && <button class="admin-action" disabled={saving || publishing || writePending || !!confirmation || !!conflict} onClick={() => void discard()}>删除草稿</button>}
       <span role="status">{conflict ? '保存冲突' : saving ? '保存中…' : dirty ? '未保存' : saved ? `已保存 · r${saved.revision}` : ''}</span>
     </div>
   </section>;
+}
+
+function PublicationConfirmation({ action, latest, draft, rebase, disabled, error, cancel, confirm }: {
+  action: Action; latest: Detail; draft: DraftText; rebase: boolean; disabled: boolean; error: string;
+  cancel: () => void; confirm: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  const before = latest.body ? latest.body.split('\n') : [];
+  const after = draft.body ? draft.body.split('\n') : [];
+  let first = 0;
+  let last = 0;
+  while (first < Math.min(before.length, after.length) && before[first] === after[first]) first++;
+  while (first + last < Math.min(before.length, after.length) && before.at(-last - 1) === after.at(-last - 1)) last++;
+  const unpublish = action === 'unpublish';
+  return <dialog ref={ref} class="admin-sheet admin-confirmation" aria-labelledby="publication-confirm-title"
+    onCancel={(event) => { event.preventDefault(); cancel(); }}>
+    <h2 id="publication-confirm-title">{unpublish ? '确认下线' : '确认发布'}</h2>
+    {error && <p class="admin-feedback" role="alert">{error}</p>}
+    <p>{unpublish ? '文章会从站点撤下，评论和 Git 历史均会保留。此次提交基于 main 的公开版本。'
+      : '提交后 GitHub 立即公开这些改动（即使构建失败）。'}</p>
+    {rebase && <p class="admin-feedback">请比较刚读取的 main 版本。确认会更新草稿的 Git 基线并创建新任务。</p>}
+    {unpublish ? <p>{String(latest.frontmatter.title ?? '')} · {String(latest.frontmatter.slug ?? '')}</p> : <>
+      <p>别名（slug） {String(latest.frontmatter.slug ?? '新建')} → {String(draft.frontmatter.slug ?? '')}</p>
+      <p>标题 {String(latest.frontmatter.title ?? '新建')} → {String(draft.frontmatter.title ?? '')}</p>
+      <p>正文差异 · 旧版 {before.length - first - last} 行，新版 {after.length - first - last} 行</p>
+      {(before.length !== first + last || after.length !== first + last) && <details open={rebase}>
+        <summary>查看正文差异</summary>
+        <div class="admin-diff">
+          <div><strong>当前 main</strong><pre>{before.slice(first, before.length - last).join('\n')}</pre></div>
+          <div><strong>将公开的草稿</strong><pre>{after.slice(first, after.length - last).join('\n')}</pre></div>
+        </div>
+      </details>}
+    </>}
+    <div class="admin-actions">
+      <button class="admin-action" onClick={cancel}>取消</button>
+      <button class="admin-action admin-primary" disabled={disabled} onClick={confirm}>{unpublish ? '确认下线' : '确认提交'}</button>
+    </div>
+  </dialog>;
 }

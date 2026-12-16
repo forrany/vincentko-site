@@ -17,6 +17,7 @@ export async function githubPosts(repoId: number, token: string, fetcher = fetch
   async function github<T>(path: string): Promise<T> {
     const response = await fetcher('https://api.github.com' + path, {
       redirect: 'error',
+      signal: AbortSignal.timeout(8000),
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vincentko-site-admin' },
     });
     if (!response.ok) throw new Error('github_unavailable');
@@ -34,18 +35,23 @@ export async function githubPosts(repoId: number, token: string, fetcher = fetch
   const occupiedNames = tree.tree.flatMap(({ path }) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/')
     ? [path.slice(prefix.length).normalize('NFC')] : []);
 
-  async function read(file: typeof files[number]) {
-    if (file.size !== undefined && file.size > MAX_FILE_BYTES) return { frontmatter: {}, body: '', readOnly: true };
+  async function readSource(file: typeof files[number]) {
+    if (file.size !== undefined && file.size > MAX_FILE_BYTES) return;
     const blob = await github<{ sha: string; encoding: string; size: number; content: string }>(base + '/blobs/' + file.sha);
     if (blob.sha !== file.sha || blob.encoding !== 'base64' || blob.size > MAX_FILE_BYTES
       || blob.content.length > MAX_FILE_BYTES * 1.5) throw new Error('invalid_blob');
     const bytes = Uint8Array.from(atob(blob.content), (char) => char.charCodeAt(0));
     if (bytes.length !== blob.size) throw new Error('invalid_blob');
     try {
-      return parsePost(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
-      return { frontmatter: {}, body: '', readOnly: true };
+      return;
     }
+  }
+
+  async function read(file: typeof files[number]) {
+    const source = await readSource(file);
+    return source === undefined ? { frontmatter: {}, body: '', readOnly: true } : parsePost(source);
   }
 
   async function summaries() {
@@ -66,7 +72,7 @@ export async function githubPosts(repoId: number, token: string, fetcher = fetch
     return results;
   }
 
-  return { files, occupiedNames, read, summaries };
+  return { name: repo.full_name, files, occupiedNames, read, readSource, summaries };
 }
 
 const summaryCache = new Map<string, Omit<ReturnType<typeof parsePost>, 'body'>>();

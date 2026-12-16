@@ -18,6 +18,11 @@ import { POST as activity } from '../src/pages/api/admin/auth/activity';
 import { GET as start } from '../src/pages/api/admin/auth/github';
 import { POST as logout } from '../src/pages/api/admin/auth/logout';
 import { DELETE, GET, POST } from '../src/pages/api/admin/moderation';
+import { POST as submitPost } from '../src/pages/api/admin/publications/index';
+import { GET as checkPost } from '../src/pages/api/admin/publications/[id]/index';
+import { POST as reconcilePost } from '../src/pages/api/admin/publications/[id]/reconcile';
+import { POST as rebasePost } from '../src/pages/api/admin/publications/rebase';
+import { createHash } from 'node:crypto';
 
 vi.mock('../src/lib/collections', () => ({ getPublishedPosts: async () => [] }));
 
@@ -26,8 +31,7 @@ const now = 1_800_000_000;
 let sql: DatabaseSync;
 let env: AdminEnv;
 let config: NonNullable<ReturnType<typeof adminConfig>>;
-const migrations = ['0001_comments', '0002_admin', '0003_post_drafts'].map((name) => readFileSync(`migrations/${name}.sql`, 'utf8'));
-+
+const migrations = readdirSync('migrations').sort().map((name) => readFileSync(`migrations/${name}`, 'utf8'));
 describe('Phase 4 articles', () => {
   it('round-trips every local Markdown article and retains old timestamp text after a field edit', () => {
     for (const filename of readdirSync('src/content/posts').filter((name) => name.endsWith('.md'))) {
@@ -121,7 +125,7 @@ function statement(db: DatabaseSync, query: string, parameters: SQLInputValue[] 
   return {
     bind: (...values: SQLInputValue[]) => statement(db, query, values),
     first: async <T>() => db.prepare(query).get(...parameters) as T | null ?? null,
-    all: async <T>() => {
+    execute: <T>() => {
       const prepared = db.prepare(query);
       if (!prepared.columns().length) {
         prepared.run(...parameters);
@@ -129,6 +133,7 @@ function statement(db: DatabaseSync, query: string, parameters: SQLInputValue[] 
       }
       return { results: prepared.all(...parameters) as T[] };
     },
+    all: async <T>(): Promise<{ results: T[] }> => statement(db, query, parameters).execute<T>(),
     run: async () => db.prepare(query).run(...parameters),
   };
 }
@@ -139,11 +144,10 @@ beforeEach(() => {
   env = {
     COMMENTS_DB: {
       prepare: (query) => statement(sql, query),
-      batch: async (queries) => {
+      batch: async <T>(queries: Parameters<NonNullable<AdminEnv['COMMENTS_DB']>['batch']>[0]) => {
         sql.exec('BEGIN');
         try {
-          const result = [];
-          for (const query of queries) result.push(await query.all<never>());
+          const result = queries.map((query) => (query as ReturnType<typeof statement>).execute<T>());
           sql.exec('COMMIT');
           return result;
         } catch (err) {
@@ -173,6 +177,201 @@ afterEach(() => {
 function request(path: string, init?: RequestInit) {
   return new Request(new URL(path, origin), init);
 }
+
+describe('Phase 5 publications', () => {
+  const path = 'src/content/posts/你好.md';
+  const sha = 'c'.repeat(40);
+  const newer = 'd'.repeat(40);
+  const old = '---\ntitle: 原文\nslug: 你好\npublishedAt: 2024-01-01\n---\n已公开正文\n';
+  const frontmatter = { title: '文章', slug: '你好', publishedAt: '2024-01-01' };
+  const blob = (source: string) => createHash('sha1').update(`blob ${Buffer.byteLength(source)}\0`).update(source).digest('hex');
+
+  async function fixture(source?: string) {
+    let current = source;
+    let committed: { source: string; message: string } | undefined;
+    const mock = {
+      writes: [] as Record<string, string>[], uncertain: false, race: false, historyVisible: true,
+      release: '', online: false, replaced: false, runs: [] as object[], jobs: [] as object[],
+      overrideMain: (content: string) => { current = content; },
+    };
+    const draft = (await drafts(config).create({ frontmatter, body: '本地正文 😀', slug: '你好' }, now,
+      source === undefined ? undefined : { path, sha: blob(source) }))!;
+    const cookie = await createSession(config, { id: config.ownerId, login: 'owner' }, 'mock-token', now + 3600, now, null);
+    const session = (await readSession(request('/admin', { headers: { cookie } }), config, now))!;
+    const headers = { cookie, origin, 'content-type': 'application/json', 'x-csrf-token': await csrfToken(config, session) };
+    async function api(handler: APIRoute, method: string, data?: unknown, id?: string, opts = headers) {
+      const req = request('/api/admin/publications' + (id ? '/' + id : ''), {
+        method, headers: opts, body: data === undefined ? undefined : JSON.stringify(data),
+      });
+      const context = { request: req, url: new URL(req.url), params: { id }, locals: { runtime: { env } } };
+      return adminHeaders(await handler(context as unknown as Parameters<APIRoute>[0]), false);
+    }
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      const route = decodeURIComponent(url.pathname);
+      if (url.origin === origin) {
+        expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+        if (route === '/release.json') return Response.json({ sha: mock.release });
+        if (route === '/archives/你好') return new Response(null, { status: mock.online ? 200 : 404 });
+        if (route === '/search-index.json') return Response.json(mock.online ? [{ type: 'post', url: '/archives/你好' }] : []);
+      }
+      expect(url.origin).toBe('https://api.github.com');
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer mock-token');
+      if (route.startsWith('/repositories/')) return Response.json({ id: config.repoId, full_name: 'forrany/vincentko-site' });
+      const endpoint = route.replace('/repos/forrany/vincentko-site', '');
+      if (endpoint === '/git/trees/main') return Response.json({ truncated: false, tree: current === undefined ? []
+        : [{ path, mode: '100644', type: 'blob', sha: blob(current) }] });
+      if (endpoint.startsWith('/git/blobs/') && current !== undefined) {
+        return Response.json({ sha: blob(current), encoding: 'base64', size: Buffer.byteLength(current),
+          content: Buffer.from(current).toString('base64') });
+      }
+      if (endpoint === '/contents/' + path && init?.method === 'PUT') {
+        const write = JSON.parse(String(init.body));
+        mock.writes.push(write);
+        if (mock.race) current = 'external edit';
+        if ((current === undefined ? undefined : blob(current)) !== write.sha) return new Response(null, { status: 409 });
+        current = Buffer.from(write.content, 'base64').toString();
+        committed = { source: current, message: write.message };
+        if (mock.uncertain) throw new TypeError('transport error with private token');
+        return Response.json({ content: { sha: blob(current), path }, commit: { sha } });
+      }
+      if (endpoint === '/commits') {
+        expect(url.searchParams.get('path')).toBe(path);
+        return Response.json(committed && mock.historyVisible ? [{ sha, commit: { message: committed.message } }] : []);
+      }
+      if (endpoint === '/contents/' + path && committed) {
+        const source = mock.replaced ? 'replacement' : committed.source;
+        return Response.json({ type: 'file', path, sha: blob(source), encoding: 'base64',
+          content: Buffer.from(source).toString('base64') });
+      }
+      if (endpoint.endsWith('/deploy-pages.yml/runs')) {
+        expect(url.searchParams.get('head_sha')).toBe(sha);
+        expect(url.searchParams.get('branch')).toBe('main');
+        return Response.json({ workflow_runs: mock.runs });
+      }
+      if (/\/actions\/runs\/\d+\/attempts\/\d+\/jobs$/.test(endpoint)) return Response.json({ jobs: mock.jobs });
+      if (endpoint === '/compare/' + sha + '...' + newer) return Response.json({ status: 'ahead' });
+      throw new Error('unexpected mock request ' + endpoint);
+    });
+    const make = (action: 'publish' | 'unpublish' = 'publish', revision = 1) =>
+      ({ draftId: draft.id, revision, action, requestId: crypto.randomUUID() });
+    return { mock, draft, api, headers, make, fetcher };
+  }
+
+  it('freezes UTF-8 bytes, deduplicates concurrent requests and same-version clicks, and locks the first slug', async () => {
+    const { mock, draft, api, make } = await fixture();
+    const input = make();
+    const results = await Promise.all([api(submitPost, 'POST', input), api(submitPost, 'POST', input)]);
+    expect(results.map(({ status }) => status).sort()).toEqual([200, 202]);
+    const jobs = await Promise.all(results.map((response) => response.json()));
+    expect(jobs[0].id).toBe(jobs[1].id);
+    const alias = make();
+    expect(await (await api(submitPost, 'POST', alias)).json()).toMatchObject({ id: jobs[0].id });
+    expect((await api(submitPost, 'POST', { ...alias, action: 'unpublish' })).status).toBe(409);
+    expect(mock.writes).toHaveLength(1);
+    expect(mock.writes[0]).toMatchObject({ branch: 'main', message: 'admin publish [' + jobs[0].id + ']' });
+    expect(mock.writes[0]).not.toHaveProperty('sha');
+    expect(parsePost(Buffer.from(mock.writes[0]!.content!, 'base64').toString())).toMatchObject({
+      frontmatter: { ...frontmatter, draft: false }, body: draft.body,
+    });
+    expect(await drafts(config).get(draft.id)).toMatchObject({ path, publishedRevision: 1 });
+    sql.prepare('UPDATE post_drafts SET frontmatter_json = ?, revision = 2 WHERE id = ?')
+      .run(JSON.stringify({ ...frontmatter, slug: '改名' }), draft.id);
+    expect(await (await api(submitPost, 'POST', make('publish', 2))).json()).toEqual({ error: 'slug_locked' });
+  });
+
+  it('generates unpublish from the exact main blob and verifies removal from the domain and index', async () => {
+    const { mock, draft, api, make } = await fixture(old);
+    const response = await api(submitPost, 'POST', make('unpublish'));
+    const job = await response.json();
+    expect(response.status).toBe(202);
+    expect(mock.writes[0]).toMatchObject({ sha: blob(old), branch: 'main' });
+    const actual = Buffer.from(mock.writes[0]!.content!, 'base64').toString();
+    expect(actual).toBe(old.replace('\n---\n已公开', '\ndraft: true\n---\n已公开'));
+    expect(await drafts(config).get(draft.id)).toMatchObject({ body: draft.body, publishedRevision: null, baseBlobSha: blob(actual) });
+    mock.release = sha;
+    mock.online = true;
+    expect(await (await api(checkPost, 'GET', undefined, job.id)).json()).toMatchObject({ status: 'waiting_build' });
+    mock.online = false;
+    expect(await (await api(checkPost, 'GET', undefined, job.id)).json()).toMatchObject({ status: 'unpublished', nextPollMs: null });
+    expect(mock.writes).toHaveLength(1);
+  });
+
+  it('prevents stale or externally changed blobs and supports an explicitly refreshed baseline', async () => {
+    const { mock, draft, api, make, headers } = await fixture(old);
+    expect((await api(submitPost, 'POST', make(), undefined, { ...headers, origin: 'https://wrong.example' })).status).toBe(403);
+    expect((await api(submitPost, 'POST', make('publish', 2))).status).toBe(409);
+    mock.race = true;
+    const rejected = await api(submitPost, 'POST', make());
+    expect(rejected.status).toBe(409);
+    expect(await rejected.json()).toMatchObject({ status: 'failed', error: 'blob_conflict' });
+    expect((await drafts(config).get(draft.id))?.baseBlobSha).toBe(blob(old));
+    const changed = old + 'external update';
+    mock.overrideMain(changed);
+    mock.race = false;
+    const baseline = await api(rebasePost, 'POST', { draftId: draft.id, revision: 1, blobSha: blob(changed) });
+    expect(await baseline.json()).toMatchObject({ revision: 2, baseBlobSha: blob(changed) });
+    expect((await api(submitPost, 'POST', make('publish', 2))).status).toBe(202);
+    expect(mock.writes[1]?.sha).toBe(blob(changed));
+  });
+
+  it('keeps an uncertain write locked, refuses to send it again, and reconciles by exact commit and digest', async () => {
+    const { mock, draft, api, make } = await fixture(old);
+    mock.uncertain = true;
+    mock.historyVisible = false;
+    const input = make();
+    const job = await (await api(submitPost, 'POST', input)).json();
+    expect(job).toMatchObject({ status: 'unknown', error: 'write_uncertain', committed: false });
+    expect(JSON.stringify(job)).not.toMatch(/token|digest|blob/i);
+    expect((await drafts(config).get(draft.id))?.baseBlobSha).toBe(blob(old));
+    expect(await (await api(submitPost, 'POST', input)).json()).toMatchObject({ status: 'unknown', id: job.id });
+    expect(await (await api(reconcilePost, 'POST', {}, job.id)).json()).toMatchObject({ status: 'unknown' });
+    expect((await api(rebasePost, 'POST', { draftId: draft.id, revision: 1, blobSha: blob('unexpected') })).status).toBe(409);
+    mock.historyVisible = true;
+    expect(await (await api(checkPost, 'GET', undefined, job.id)).json()).toMatchObject({ status: 'unknown' });
+    expect(await (await api(reconcilePost, 'POST', {}, job.id)).json()).toMatchObject({ status: 'waiting_build', committed: true });
+    expect((await drafts(config).get(draft.id))?.publishedRevision).toBe(1);
+    expect(mock.writes).toHaveLength(1);
+  });
+
+  it('rejects future publication and keeps deployment timeouts distinct from uncertain writes', async () => {
+    const { mock, draft, api, make } = await fixture();
+    sql.prepare('UPDATE post_drafts SET frontmatter_json = ? WHERE id = ?')
+      .run(JSON.stringify({ ...frontmatter, publishedAt: '2999-01-01' }), draft.id);
+    expect((await api(submitPost, 'POST', make())).status).toBe(422);
+    expect(mock.writes).toHaveLength(0);
+    sql.prepare('UPDATE post_drafts SET frontmatter_json = ? WHERE id = ?').run(JSON.stringify(frontmatter), draft.id);
+    const job = await (await api(submitPost, 'POST', make())).json();
+    vi.mocked(Date.now).mockReturnValue((now + 46 * 60) * 1000);
+    expect(await (await api(checkPost, 'GET', undefined, job.id)).json())
+      .toMatchObject({ status: 'timeout_unknown', committed: true, nextPollMs: null });
+  });
+
+  it('matches exact workflow SHA and attempts and distinguishes a newer release retaining or replacing the blob', async () => {
+    const { mock, api, make, fetcher } = await fixture();
+    const job = await (await api(submitPost, 'POST', make())).json();
+    const status = async () => (await api(checkPost, 'GET', undefined, job.id)).json();
+    const run = { head_branch: 'main', head_sha: sha, id: 17, run_attempt: 2, status: 'in_progress', conclusion: null };
+    mock.runs = [{ ...run, head_sha: newer, status: 'completed', conclusion: 'success' }];
+    expect(await status()).toMatchObject({ status: 'waiting_build', runId: null });
+    mock.runs = [run];
+    expect(await status()).toMatchObject({ status: 'building', runAttempt: 2 });
+    mock.jobs = [{ name: 'deploy', status: 'in_progress' }];
+    expect(await status()).toMatchObject({ status: 'deploying' });
+    expect(fetcher.mock.calls.some(([url]) => String(url).endsWith('/runs/17/attempts/2/jobs'))).toBe(true);
+    mock.runs = [{ ...run, run_attempt: 1, status: 'completed', conclusion: 'success' }];
+    expect(await status()).toMatchObject({ status: 'deploying', runAttempt: 2 });
+    mock.runs = [{ ...run, status: 'completed', conclusion: 'failure' }];
+    expect(await status()).toMatchObject({ status: 'failed', error: 'workflow_failed' });
+    mock.runs = [{ ...run, run_attempt: 3, status: 'completed', conclusion: 'success' }];
+    expect(await status()).toMatchObject({ status: 'verifying', runAttempt: 3 });
+    mock.release = newer;
+    mock.online = true;
+    expect(await status()).toMatchObject({ status: 'published', viaNewer: true });
+    mock.replaced = true;
+    expect(await status()).toMatchObject({ status: 'superseded', viaNewer: false });
+  });
+});
 
 async function route(handler: APIRoute, req: Request, vars = env) {
   const context = { request: req, url: new URL(req.url), locals: { runtime: { env: vars } } };

@@ -114,7 +114,7 @@ export async function changeDraft(config: AdminConfig, session: Session, id: unk
   } else {
     const draft = readDraftInput(input);
     if (!draft) return problem('invalid_draft', 422);
-    if (current.path && draft.frontmatter.slug !== current.frontmatter.slug) return problem('slug_locked', 422);
+    if (current.path && draft.frontmatter.slug !== current.frontmatter.slug) return problem('slug_locked', 409);
     const frontmatter = mergeFields(current.frontmatter, draft.frontmatter);
     const slug = slugKey(frontmatter.slug) ?? null;
     if (!current.path && slug) {
@@ -123,11 +123,13 @@ export async function changeDraft(config: AdminConfig, session: Session, id: unk
       }
       frontmatter.slug = slug;
     }
-    const saved = await store.update(id, revision, { frontmatter, body: draft.body, slug }, now);
+    const saved = await store.update(id, revision, { frontmatter, body: draft.body, slug }, now, current.path);
     if (saved) return json(saved);
   }
   const latest = await store.get(id);
   if (!latest) return problem('draft_not_found', 404);
+  if (await config.db.prepare(`SELECT 1 FROM publish_jobs WHERE draft_id = ? AND status IN ('submitted', 'unknown')`)
+    .bind(id).first()) return problem('publication_pending', 409);
   return latest.revision !== revision
     ? json({ error: 'revision_conflict', current: latest }, 409)
     : problem('slug_conflict', 409);

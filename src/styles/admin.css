@@ -76,6 +76,18 @@
 .admin-markdown { font-family: monospace; resize: vertical; }
 .admin-preview { width: 100%; height: 32rem; border: 1px solid var(--line-field); border-radius: .3rem; }
 .admin-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.admin-publication { border-block: 1px solid var(--line); padding-block: .65rem; margin-block: .8rem 1rem; }
+.admin-publication .admin-actions, .admin-confirmation .admin-actions { margin-block-start: .65rem; }
+.admin-confirmation {
+  color: var(--ink-1);
+  width: min(calc(100% - 2rem), 46rem);
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.admin-confirmation::backdrop { background: rgb(0 0 0 / 50%); }
+.admin-confirmation p { margin-block: .55rem; }
 
 @media (max-width: 36rem) {
   .admin-filter { width: 100%; }
