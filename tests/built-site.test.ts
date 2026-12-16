@@ -110,10 +110,12 @@ describe('built site artifacts (dist/)', () => {
     }
   });
 
-  it('renders a configured Giscus host on every published article', () => {
+  it('renders the anchored comment form on every published article', () => {
     for (const { data } of posts) {
       const html = readFileSync(resolveBuiltHtml(`/archives/${data.slug}`), 'utf8');
-      expect(html, data.slug).toMatch(/<div[^>]+data-giscus-host[^>]+data-giscus-attributes=/);
+      expect(html, data.slug).toContain('id="comments"');
+      expect(html, data.slug).toContain('data-comment-form');
+      expect(html, data.slug).not.toContain('giscus.app');
       expect(html, data.slug).not.toContain('评论区还在接入 GitHub Discussions');
     }
   });

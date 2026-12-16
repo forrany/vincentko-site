@@ -1,7 +1,7 @@
 /**
  * Browser globals shared by the inline theme script (BaseLayout), Header and the
  * SearchDialog island. Listening for `theme-change` is the supported way for
- * other islands (e.g. Giscus) to follow the theme:
+ * other islands to follow the theme:
  *
  *   window.addEventListener('theme-change', (event) => event.detail.theme);
  */
@@ -33,12 +33,4 @@ interface Window {
 interface WindowEventMap {
   'theme-change': CustomEvent<SiteThemeChangeDetail>;
   'open-search': CustomEvent<void>;
-}
-
-/** Public build-time variables for Giscus comments (see src/lib/giscus.ts). */
-interface ImportMetaEnv {
-  readonly PUBLIC_GISCUS_REPO?: string;
-  readonly PUBLIC_GISCUS_REPO_ID?: string;
-  readonly PUBLIC_GISCUS_CATEGORY?: string;
-  readonly PUBLIC_GISCUS_CATEGORY_ID?: string;
 }

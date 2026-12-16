@@ -3,12 +3,16 @@
   "name": "vincentko-site",
   "compatibility_date": "2026-12-08",
   "pages_build_output_dir": "./dist",
-  // Blinko musings cache (Cloudflare KV).
   "kv_namespaces": [
     {
       "binding": "MUSINGS_KV",
       "id": "52f4378005384a58a4b6f898f87782fc",
       "preview_id": "783dfc652373459e9638c80a25ab88fe"
+    },
+    {
+      "binding": "COMMENTS_KV",
+      "id": "d7e3e25438b442658101e9542e635624",
+      "preview_id": "2b5d90a35a0e4e7f9d81a4b519b11b96"
     }
   ]
 }

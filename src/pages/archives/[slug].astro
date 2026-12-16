@@ -1,7 +1,7 @@
 ---
 import { render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
-import GiscusComments from '../../components/GiscusComments.astro';
+import Comments from '../../components/Comments.astro';
 import Icon from '../../components/Icon.astro';
 import TableOfContents from '../../components/TableOfContents.astro';
 import WorkCard from '../../components/WorkCard.astro';
@@ -206,7 +206,7 @@ const coverExternal = data.cover ? isExternalUrl(data.cover) : false;
           )
         }
 
-        <GiscusComments term={`archives/${data.slug}`} lang={data.lang} />
+        <Comments />
       </article>
 
       <aside class="article-toc-rail" aria-label="文章目录">

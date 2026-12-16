@@ -48,7 +48,7 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
       /*
        * Theme init. Runs before first paint: stored choice, else the OS preference.
        * window.__theme.set/toggle persist the choice and dispatch `theme-change`
-       * ({ theme, source }) on window so islands such as Giscus can follow.
+     * ({ theme, source }) on window so interactive components can follow.
        */
     }
     <script is:inline>
