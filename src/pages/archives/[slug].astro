@@ -206,7 +206,7 @@ const coverExternal = data.cover ? isExternalUrl(data.cover) : false;
           )
         }
 
-        <Comments />
+        <Comments slug={`/archives/${data.slug}`} />
       </article>
 
       <aside class="article-toc-rail" aria-label="文章目录">

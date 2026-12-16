@@ -1,102 +1,207 @@
-export interface Comment {
+import { REPLY_PAGE_SIZE, type Comment, type CommentPage } from './comments-types';
+
+interface Statement {
+  bind(...values: (string | number | null)[]): Statement;
+  first<T>(): Promise<T | null>;
+  all<T>(): Promise<{ results: T[] }>;
+  run(): Promise<unknown>;
+}
+
+interface CommentsDB {
+  prepare(sql: string): Statement;
+  batch<T>(queries: Statement[]): Promise<{ results: T[] }[]>;
+}
+
+export interface CommentsEnv {
+  COMMENTS_DB?: CommentsDB;
+  COMMENTS_HMAC_SECRET?: string;
+  COMMENTS_ADMIN_TOKEN?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  COMMENTS_TURNSTILE_TEST?: string;
+}
+
+type State = 'published' | 'pending' | 'deleted';
+type AcceptedState = Exclude<State, 'deleted'>;
+interface CommentRow {
   id: string;
-  parentId: string | null;
-  author: string;
+  article: string;
+  parent_id: string | null;
+  nick: string;
   body: string;
-  createdAt: number;
+  state: State;
+  is_owner: number;
+  created_s: number;
 }
 
-interface CommentsKV {
-  get(key: string): Promise<string | null>;
-  get<T>(key: string, type: 'json'): Promise<T | null>;
-  put(key: string, value: string, options?: { expirationTtl: number }): Promise<void>;
-  delete(key: string): Promise<void>;
-  list(options: { prefix: string; cursor?: string; limit?: number }): Promise<{
-    keys: { name: string }[];
-    list_complete: boolean;
-    cursor?: string;
-  }>;
+export interface Cursor { at: number; id: string }
+export interface Submission {
+  id: string;
+  article: string;
+  parentId: string | null;
+  nick: string;
+  body: string;
+  state: AcceptedState;
+  at: number;
+  ipTag: string;
+  requestTag: string;
+  contentTag: string;
+  proofTag: string;
+  payloadTag: string;
 }
 
-export interface CommentsStoreEnv {
-  COMMENTS_KV?: CommentsKV;
+type Receipt = { id: string; payload_tag: string; accepted_state: AcceptedState };
+const RATE_WINDOW = 600;
+const ROOT_LIMIT = 20;
+const PENDING_TTL = 7 * 86400;
+const GUARD_TTL = 86400;
+
+export function publicComment(row: CommentRow, replies: Comment[] = []): Comment {
+  return {
+    id: row.id,
+    parentId: row.parent_id,
+    nick: row.state === 'deleted' ? '已删除' : row.nick,
+    body: row.body,
+    createdAt: row.created_s * 1000,
+    isOwner: row.state !== 'deleted' && row.is_owner === 1,
+    replies,
+  };
 }
 
-const rateWindow = 600;
-const maxCommentsPerWindow = 3;
-
-function timestamp(time: number) {
-  return String(time).padStart(13, '0');
+function cursorFor(row: CommentRow | undefined): string | null {
+  return row ? `${row.created_s}.${row.id}` : null;
 }
 
-export function createCommentsStore(env?: CommentsStoreEnv) {
-  if (!env?.COMMENTS_KV) return;
-  const kv = env.COMMENTS_KV;
+export function createCommentsStore(env?: CommentsEnv) {
+  if (!env?.COMMENTS_DB) return;
+  const db = env.COMMENTS_DB;
+  const query = (sql: string, ...values: (string | number | null)[]) => db.prepare(sql).bind(...values);
+  const current = (id: string) => query('SELECT * FROM comments WHERE id = ?', id).first<CommentRow>();
 
-  async function* commentKeys(slug: string) {
-    let cursor: string | undefined;
-    do {
-      const page = await kv.list({ prefix: `c:${slug}:`, cursor, limit: 100 });
-      yield page.keys.map(({ name }) => name);
-      cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-  }
+  const visibleRoot = `(state = 'published' OR (state = 'deleted' AND EXISTS (
+    SELECT 1 FROM comments r WHERE r.article = c.article AND r.parent_id = c.id AND r.state = 'published'
+  )))`;
 
-  async function findKey(slug: string, id: string) {
-    for await (const keys of commentKeys(slug)) {
-      const key = keys.find((key) => key.endsWith(`:${id}`));
-      if (key) return key;
-    }
+  function replyQuery(article: string, parent: string, cursor?: Cursor, limit = REPLY_PAGE_SIZE) {
+    const page = cursor ? 'AND (created_s, id) > (?, ?)' : '';
+    return query(`SELECT * FROM comments WHERE article = ? AND parent_id = ? AND state = 'published'
+      ${page} ORDER BY created_s, id LIMIT ?`, article, parent, ...(cursor ? [cursor.at, cursor.id] : []), limit);
   }
 
   return {
-    async list(slug: string): Promise<Comment[]> {
-      const items: Comment[] = [];
-      for await (const keys of commentKeys(slug)) {
-        const comments = await Promise.all(keys.map((key) => kv.get<Comment>(key, 'json')));
-        for (const comment of comments) {
-          if (comment) items.push(comment);
-        }
+    async list(article: string, cursor?: Cursor, parent?: string): Promise<CommentPage | null> {
+      if (parent) {
+        const root = await query(`SELECT id FROM comments c WHERE article = ? AND id = ?
+          AND parent_id IS NULL AND ${visibleRoot}`, article, parent).first<{ id: string }>();
+        if (!root) return null;
+        const { results } = await replyQuery(article, parent, cursor, REPLY_PAGE_SIZE + 1).all<CommentRow>();
+        const rows = results.slice(0, REPLY_PAGE_SIZE);
+        return { items: rows.map((row) => publicComment(row)), nextCursor: results.length > REPLY_PAGE_SIZE ? cursorFor(rows.at(-1)) : null };
       }
-      return items.sort((left, right) => left.createdAt - right.createdAt);
+
+      const page = cursor ? 'AND (created_s, id) < (?, ?)' : '';
+      const { results } = await query(`SELECT * FROM comments c WHERE article = ? AND parent_id IS NULL
+        AND ${visibleRoot} ${page} ORDER BY created_s DESC, id DESC LIMIT ?`,
+        article, ...(cursor ? [cursor.at, cursor.id] : []), ROOT_LIMIT + 1).all<CommentRow>();
+      const rows = results.slice(0, ROOT_LIMIT);
+      const replies = rows.length ? await db.batch<CommentRow>(rows.map((row) => replyQuery(article, row.id))) : [];
+      return {
+        items: rows.map((row, i) => publicComment(row, replies[i]?.results.map((reply) => publicComment(reply)))),
+        nextCursor: results.length > ROOT_LIMIT ? cursorFor(rows.at(-1)) : null,
+      };
     },
 
-    async get(slug: string, id: string): Promise<Comment | null> {
-      const key = await findKey(slug, id);
-      return key ? kv.get<Comment>(key, 'json') : null;
+    receipt(requestTag: string, at: number) {
+      return query('SELECT id, payload_tag, accepted_state FROM comment_guard WHERE request_tag = ? AND at_s > ?',
+        requestTag, at - GUARD_TTL).first<Receipt>();
     },
 
-    create(slug: string, comment: Comment) {
-      const key = `c:${slug}:${timestamp(comment.createdAt)}:${comment.id}`;
-      return kv.put(key, JSON.stringify(comment));
+    current,
+
+    async cleanup(at: number) {
+      await db.batch([
+        query('DELETE FROM comment_guard WHERE at_s <= ?', at - GUARD_TTL),
+        query("DELETE FROM comments WHERE state = 'pending' AND created_s <= ?", at - PENDING_TTL),
+      ]);
     },
 
-    async remove(slug: string, id: string): Promise<boolean> {
-      const key = await findKey(slug, id);
-      if (!key) return false;
-      await kv.delete(key);
-      return true;
+    async submit(item: Submission) {
+      const { id, article, parentId, nick, body, state, at, ipTag, requestTag, contentTag, proofTag, payloadTag } = item;
+      const [, inserted] = await db.batch<CommentRow>([
+        query(`INSERT INTO comment_guard (id, ip_tag, at_s, request_tag, content_tag, proof_tag, payload_tag, accepted_state)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE (SELECT COUNT(*) FROM comment_guard WHERE ip_tag = ? AND at_s > ?) < 3
+            AND NOT EXISTS (SELECT 1 FROM comment_guard WHERE content_tag = ? AND at_s > ?)
+            AND (? IS NULL OR EXISTS (SELECT 1 FROM comments WHERE id = ? AND article = ?
+              AND parent_id IS NULL AND state = 'published'))
+          ON CONFLICT DO NOTHING`,
+          id, ipTag, at, requestTag, contentTag, proofTag, payloadTag, state,
+          ipTag, at - RATE_WINDOW, contentTag, at - GUARD_TTL, parentId, parentId, article),
+        query(`INSERT INTO comments (id, article, parent_id, nick, body, state, created_s)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM comment_guard WHERE id = ?)
+          RETURNING *`, id, article, parentId, nick, body, state, at, id),
+      ]);
+      return inserted?.results[0];
     },
 
-    getAdminToken() {
-      return kv.get('admin:token');
+    async rejection(item: Submission) {
+      const { ipTag, contentTag, proofTag, article, parentId, at } = item;
+      const row = await query(`SELECT
+        (SELECT CASE WHEN COUNT(*) >= 3 THEN MIN(at_s) END FROM comment_guard WHERE ip_tag = ? AND at_s > ?) AS oldest,
+        EXISTS (SELECT 1 FROM comment_guard WHERE content_tag = ? AND at_s > ?) AS duplicate,
+        EXISTS (SELECT 1 FROM comment_guard WHERE proof_tag = ? AND at_s > ?) AS spent,
+        (? IS NULL OR EXISTS (SELECT 1 FROM comments WHERE id = ? AND article = ?
+          AND parent_id IS NULL AND state = 'published')) AS valid_parent`,
+        ipTag, at - RATE_WINDOW, contentTag, at - GUARD_TTL, proofTag, at - GUARD_TTL, parentId, parentId, article)
+        .first<{ oldest: number | null; duplicate: number; spent: number; valid_parent: number }>();
+      return {
+        validParent: row?.valid_parent === 1,
+        spent: row?.spent === 1,
+        duplicate: row?.duplicate === 1,
+        retryAfter: row?.oldest == null ? 0 : Math.max(1, row.oldest + RATE_WINDOW - at),
+      };
     },
 
-    async reserveRateSlot(ip: string, comment: Comment): Promise<number | undefined> {
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip));
-      const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-      const prefix = `rate:${hash}:`;
-      let cursor: string | undefined;
-      let count = 0;
-      do {
-        const page = await kv.list({ prefix, cursor, limit: maxCommentsPerWindow });
-        count += page.keys.length;
-        if (count >= maxCommentsPerWindow) return rateWindow;
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
+    async pending(cursor?: Cursor) {
+      const page = cursor ? 'AND (created_s, id) > (?, ?)' : '';
+      const { results } = await query(`SELECT * FROM comments WHERE state = 'pending'
+        ${page} ORDER BY created_s, id LIMIT ?`, ...(cursor ? [cursor.at, cursor.id] : []), ROOT_LIMIT + 1).all<CommentRow>();
+      const rows = results.slice(0, ROOT_LIMIT);
+      return {
+        items: rows.map((row) => ({ article: row.article, ...publicComment(row) })),
+        nextCursor: results.length > ROOT_LIMIT ? cursorFor(rows.at(-1)) : null,
+      };
+    },
 
-      // Each expiring reservation counts for ten minutes without rewriting a shared KV key.
-      await kv.put(`${prefix}${timestamp(comment.createdAt)}:${comment.id}`, '1', { expirationTtl: rateWindow });
+    async approve(id: string) {
+      const { results } = await query(`UPDATE comments AS c SET state = 'published'
+        WHERE id = ? AND state = 'pending' AND (parent_id IS NULL OR EXISTS (
+          SELECT 1 FROM comments p WHERE p.id = c.parent_id AND p.article = c.article
+          AND p.parent_id IS NULL AND p.state = 'published'
+        )) RETURNING *`, id).all<CommentRow>();
+      return results[0];
+    },
+
+    async reject(id: string) {
+      const { results } = await query("DELETE FROM comments WHERE id = ? AND state = 'pending' RETURNING id", id).all<{ id: string }>();
+      return results.length === 1;
+    },
+
+    async remove(id: string) {
+      const hasReplies = "EXISTS (SELECT 1 FROM comments r WHERE r.parent_id = c.id AND r.state = 'published')";
+      const [tombstone, removed] = await db.batch<{ id: string }>([
+        query(`UPDATE comments AS c SET nick = '', body = '', state = 'deleted', is_owner = 0
+          WHERE id = ? AND ${hasReplies} RETURNING id`, id),
+        query(`DELETE FROM comments AS c WHERE id = ? AND NOT ${hasReplies} RETURNING id`, id),
+      ]);
+      return Boolean(tombstone?.results.length || removed?.results.length);
+    },
+
+    async ownerReply(parentId: string, nick: string, body: string, at: number) {
+      const { results } = await query(`INSERT INTO comments (id, article, parent_id, nick, body, state, is_owner, created_s)
+        SELECT ?, article, id, ?, ?, 'published', 1, ? FROM comments
+        WHERE id = ? AND parent_id IS NULL AND state = 'published' RETURNING *`,
+        crypto.randomUUID(), nick, body, at, parentId).all<CommentRow>();
+      return results[0];
     },
   };
 }

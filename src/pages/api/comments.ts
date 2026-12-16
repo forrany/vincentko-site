@@ -1,137 +1,112 @@
 import type { APIRoute } from 'astro';
-import { createCommentsStore, type Comment, type CommentsStoreEnv } from '../../lib/comments-store';
+import {
+  articleFor, digestTags, isId, json, nowSeconds, OWNER_NICK, parseCursor, problem, readBodyText, readJson, withStore,
+} from '../../lib/comments-http';
+import { publicComment, type Submission } from '../../lib/comments-store';
+import { turnstileMode, verifyTurnstile } from '../../lib/comments-turnstile';
 
 export const prerender = false;
 
-interface CommentsEnv extends CommentsStoreEnv {
-  TURNSTILE_SECRET_KEY?: string;
-}
-
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$(?!\s)/;
-
-function parseSlug(input: unknown): string | null {
-  if (typeof input !== 'string' || input.length > 450) return null;
-  try {
-    const slug = decodeURIComponent(input).normalize('NFC');
-    if (slug.length > 150 || slug.includes('..')) return null;
-    return /^\/(?:archives|posts)\/[\p{L}\p{N}][\p{L}\p{N}\p{M}._-]*$(?!\s)/u.test(slug) ? slug : null;
-  } catch {
-    return null;
-  }
-}
-
-function json(data: unknown, status = 200, headers?: Record<string, string>) {
-  return Response.json(data, {
-    status,
-    headers: { ...headers, 'Cache-Control': 'no-store' },
-  });
-}
-
-function error(code: string, status: number) {
-  return json({ error: code }, status);
-}
-
-type CommentsHandler = (
-  context: Parameters<APIRoute>[0],
-  store: NonNullable<ReturnType<typeof createCommentsStore>>,
-  env?: CommentsEnv,
-) => Promise<Response>;
-
-function withStore(handler: CommentsHandler): APIRoute {
-  return async (context) => {
-    const { env } = (context.locals as { runtime?: { env?: CommentsEnv } }).runtime ?? {};
-    const store = createCommentsStore(env);
-    if (!store) return error('comments_unavailable', 503);
-    try {
-      return await handler(context, store, env);
-    } catch (cause) {
-      console.error('Comments API request failed', cause);
-      return error('comments_unavailable', 503);
-    }
-  };
-}
-
-async function verifyTurnstile(secret: string, token: string, ip: string) {
-  const response = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body: new URLSearchParams({ secret, response: token, remoteip: ip }),
-  });
-  if (!response.ok) throw new Error('Turnstile verification service unavailable');
-  const result: { success?: boolean } = await response.json();
-  return result.success === true;
-}
-
-function tokensMatch(actual: string, expected: string) {
-  if (actual.length !== expected.length) return false;
-  let difference = 0;
-  for (let index = 0; index < expected.length; index++) {
-    difference |= actual.charCodeAt(index) ^ expected.charCodeAt(index);
-  }
-  return difference === 0;
-}
-
 export const GET = withStore(async ({ url }, store) => {
-  const slug = parseSlug(url.searchParams.get('slug'));
-  if (!slug) return error('invalid_slug', 400);
-
-  return json({ items: await store.list(slug) });
+  const article = await articleFor(url.searchParams.get('slug'));
+  if (!article) return problem('invalid_slug', 400);
+  const cursor = parseCursor(url.searchParams.get('cursor'));
+  const parentId = url.searchParams.get('parentId');
+  if (cursor === null || (parentId !== null && !isId(parentId))) return problem('invalid_cursor', 400);
+  const page = await store.list(article, cursor, parentId ?? undefined);
+  return page ? json(page) : problem('invalid_parent', 404);
 });
 
-export const POST = withStore(async ({ request }, store, env) => {
-  let input: unknown;
-  try {
-    input = await request.json();
-  } catch {
-    return error('invalid_json', 400);
+export const POST = withStore(async ({ request, url }, store, env) => {
+  if (request.headers.get('origin') !== url.origin) return problem('invalid_origin', 403);
+  const input = await readJson(request);
+  if (input instanceof Response) return input;
+  const { nick = '', parentId = null, website, requestKey, turnstileToken } = input;
+  if (website) return problem('rejected', 400);
+  if (['isOwner', 'is_owner', 'state', 'createdAt', 'created_s'].some((key) => key in input)) {
+    return problem('invalid_fields', 400);
   }
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return error('invalid_json', 400);
+  const article = await articleFor(url.searchParams.get('slug'));
+  if (!article) return problem('invalid_slug', 400);
+  if (typeof nick !== 'string' || nick.trim().length > 32 || /[\r\n\u202a-\u202e\u2066-\u2069]/u.test(nick)) {
+    return problem('invalid_nick', 400);
+  }
+  const nickname = nick.trim() || '匿名';
+  const reserved = nickname.normalize('NFKC').toLowerCase().replace(/[\p{White_Space}\p{Cf}._-]/gu, '');
+  if ([OWNER_NICK.toLowerCase().replaceAll(' ', ''), '站长', '管理员', '已删除'].includes(reserved)) {
+    return problem('reserved_nick', 400);
+  }
+  const body = readBodyText(input.body);
+  if (!body) return problem('invalid_body', 400);
+  if (parentId !== null && !isId(parentId)) return problem('invalid_parent', 400);
+  if (!isId(requestKey)) return problem('invalid_request_key', 400);
 
-  const { slug: rawSlug, author = '', body, parentId, website, turnstileToken } = input as Record<string, unknown>;
-  if (website) return json({ ok: true });
-  const slug = parseSlug(rawSlug);
-  if (!slug) return error('invalid_slug', 400);
-  if (typeof author !== 'string' || author.trim().length > 30) return error('invalid_author', 400);
-  if (typeof body !== 'string' || !body.trim() || body.length > 2000) return error('invalid_body', 400);
+  const mode = turnstileMode(env, url.hostname);
+  const ip = request.headers.get('cf-connecting-ip') || (mode?.local ? '127.0.0.1' : '');
+  if (!mode || !env.COMMENTS_HMAC_SECRET || !ip) return problem('verification_unavailable', 503);
 
-  let parent: string | null = null;
-  if (parentId !== undefined && parentId !== null) {
-    if (typeof parentId !== 'string' || !uuid.test(parentId)) return error('invalid_parent', 400);
-    const comment = await store.get(slug, parentId);
-    if (!comment || comment.parentId) return error('invalid_parent', 400);
-    parent = parentId;
+  const normalized = body.normalize('NFKC').toLowerCase();
+  const links = normalized.match(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s<>]+|\bwww\.[^\s<>]+|\b(?:[a-z0-9-]+\.)+(?:com|net|org|cn|top|io|dev|me|co|xyz|shop|link|info|cc|vip)\b)/giu) ?? [];
+  const state = links.length === 1 || /加微\s*信|扫码领|免费领|稳赚|返利|代发广\s*告|加\s*v\s*信/u.test(normalized)
+    ? 'pending' : 'published';
+  const at = nowSeconds();
+  const tag = await digestTags(env.COMMENTS_HMAC_SECRET);
+  const [ipTag, requestTag, contentTag, payloadTag] = await Promise.all([
+    tag('ip', ip),
+    tag('request', requestKey),
+    tag('content', ip, article, parentId, normalized.replace(/[\p{White_Space}\p{Cf}]+/gu, ' ').trim()),
+    tag('payload', article, parentId, nickname, body),
+  ]);
+
+  async function replay() {
+    const previous = await store.receipt(requestTag, at);
+    if (!previous) return;
+    if (previous.payload_tag !== payloadTag) return problem('idempotency_conflict', 409);
+    if (previous.accepted_state === 'pending') return json({ status: 'pending' }, 202);
+    const saved = await store.current(previous.id);
+    return saved?.state === 'published' ? json(publicComment(saved), 201) : problem('comment_removed', 410);
   }
 
-  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-  if (env?.TURNSTILE_SECRET_KEY && (typeof turnstileToken !== 'string'
-    || !turnstileToken || !await verifyTurnstile(env.TURNSTILE_SECRET_KEY, turnstileToken, ip))) {
-    return error('turnstile_failed', 400);
+  await store.cleanup(at);
+  const previous = await replay();
+  if (previous) return previous;
+  if (links.length >= 2) return problem('rejected', 400);
+  if (typeof turnstileToken !== 'string' || !turnstileToken || turnstileToken.length > 2048) {
+    return problem('turnstile_failed', 400);
   }
 
-  const comment: Comment = {
-    id: crypto.randomUUID(),
-    parentId: parent,
-    author: author.trim() || '匿名',
-    body: body.trim(),
-    createdAt: Date.now(),
+  const proofTag = mode.test && turnstileToken === 'XXXX.DUMMY.TOKEN.XXXX'
+    ? await tag('test-widget-proof', requestKey)
+    : await tag('proof', turnstileToken);
+  const verificationTag = await tag('verification', requestKey, turnstileToken);
+  const verificationKey = `${verificationTag.slice(0, 8)}-${verificationTag.slice(8, 12)}-4${verificationTag.slice(13, 16)}-a${verificationTag.slice(17, 20)}-${verificationTag.slice(20, 32)}`;
+
+  const item: Submission = {
+    id: crypto.randomUUID(), article, parentId, nick: nickname, body, state, at, ipTag, requestTag, contentTag, proofTag, payloadTag,
   };
-  const retryAfter = await store.reserveRateSlot(ip, comment);
-  if (retryAfter) return json({ error: 'rate_limited' }, 429, { 'Retry-After': String(retryAfter) });
-  await store.create(slug, comment);
-  return json(comment, 201);
+  async function rejection() {
+    const denied = await store.rejection(item);
+    if (!denied.validParent) return problem('invalid_parent', 400);
+    if (denied.spent) return problem('turnstile_failed', 400);
+    if (denied.duplicate) return problem('duplicate_comment', 409);
+    if (denied.retryAfter) return json({ error: 'rate_limited' }, 429, { 'Retry-After': String(denied.retryAfter) });
+  }
+
+  const preflight = await rejection();
+  if (preflight) return (await replay()) ?? preflight;
+  try {
+    if (!await verifyTurnstile(mode.secret, mode.test, turnstileToken, ip, verificationKey)) {
+      return (await replay()) ?? problem('turnstile_failed', 400);
+    }
+  } catch {
+    return problem('verification_unavailable', 503);
+  }
+
+  // Timestamp admission after validation so network latency cannot shorten the rate window.
+  item.at = nowSeconds();
+  const saved = await store.submit(item);
+  if (saved) return state === 'pending' ? json({ status: 'pending' }, 202) : json(publicComment(saved), 201);
+  return (await replay()) ?? (await rejection()) ?? problem('submission_conflict', 409);
 });
 
-export const DELETE = withStore(async ({ request, url }, store) => {
-  const token = await store.getAdminToken();
-  if (!token) return error('admin_unavailable', 503);
-  if (!tokensMatch(request.headers.get('x-admin-token') ?? '', token)) return error('forbidden', 403);
-
-  const slug = parseSlug(url.searchParams.get('slug'));
-  if (!slug) return error('invalid_slug', 400);
-  const id = url.searchParams.get('id');
-  if (!id || !uuid.test(id)) return error('invalid_id', 400);
-
-  if (!await store.remove(slug, id)) return error('comment_not_found', 404);
-  return json({ ok: true });
-});
-
-export const ALL: APIRoute = () => json({ error: 'method_not_allowed' }, 405, { Allow: 'GET, POST, DELETE' });
+export const ALL: APIRoute = () => json({ error: 'method_not_allowed' }, 405, { Allow: 'GET, POST' });

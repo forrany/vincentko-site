@@ -1,12 +1,20 @@
-<section id="comments" class="comments not-prose" aria-labelledby="comments-title">
+---
+import { SITE } from '../lib/site';
+
+const { slug } = Astro.props as { slug: string };
+const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
+---
+
+<section id="comments" class="comments not-prose" aria-labelledby="comments-title" data-slug={slug} data-site-key={siteKey}>
   <h2 id="comments-title">评论</h2>
   <p class="note" data-comment-list-status role="status"></p>
   <ol class="comment-list" data-comment-list></ol>
-  <noscript><p class="note">请启用 JavaScript 查看或发表评论。</p></noscript>
+  <button type="button" class="text-button" data-comment-more hidden>更多评论</button>
+  <noscript><p class="note">请启用 JavaScript 查看或发表评论，也可以通过 <a href={SITE.social.x.url}>X</a> 或 <a href={`mailto:${SITE.email}`}>邮件</a> 联系站长。</p></noscript>
   <form data-comment-form hidden>
     <label class="field nickname">
       昵称 <span>（选填）</span>
-      <input name="author" type="text" maxlength="30" autocomplete="nickname" />
+      <input name="nick" type="text" maxlength="32" autocomplete="nickname" />
     </label>
     <div class="reply-context" data-comment-reply hidden>
       <span data-comment-reply-label></span>
@@ -14,16 +22,22 @@
     </div>
     <label class="field">
       正文
-      <textarea name="body" rows="4" maxlength="2000" required></textarea>
+      <textarea name="body" rows="4" maxlength="1500" required></textarea>
     </label>
     <label hidden>
       网站
       <input name="website" type="text" autocomplete="off" tabindex="-1" />
     </label>
+    <div class="verification" data-comment-verification></div>
+    <p class="note" data-comment-contact hidden>也可以通过 <a href={SITE.social.x.url}>X</a> 或 <a href={`mailto:${SITE.email}`}>邮件</a> 联系站长。</p>
     <div class="form-footer">
       <button class="btn btn-primary" type="submit" disabled>发布评论</button>
       <p class="note" data-comment-form-status role="status"></p>
     </div>
+    <details class="note comment-privacy">
+      <summary>评论与隐私</summary>
+      <p>发布后昵称和正文会公开。Cloudflare Turnstile 会处理浏览器信号以防止滥用；防刷记录满 24 小时、待审评论满 7 天后会在后续请求中清理。需要删评可<a href={`mailto:${SITE.email}`}>邮件联系站长</a>。</p>
+    </details>
   </form>
 </section>
 
@@ -47,6 +61,19 @@
     font-size: 0.875rem;
     overflow-wrap: anywhere;
   }
+
+  .note a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .verification:empty { display: none; }
+
+  .verification { min-width: 0; }
+
+  .comment-privacy summary { cursor: pointer; }
+  .comment-privacy p { margin-top: 0.25rem; }
 
   form:not([hidden]) {
     display: grid;
@@ -134,6 +161,11 @@
     font-size: 0.8125rem;
   }
 
+  .comment-list :global(.comment-owner) {
+    color: var(--accent);
+    font-size: 0.8125rem;
+  }
+
   .comment-list :global(.comment-body) {
     margin-top: 0.25rem;
     color: var(--ink-1);
@@ -156,165 +188,8 @@
 </style>
 
 <script>
-  import type { Comment } from '../lib/comments-store';
+  import { mountComments } from '../lib/comments-client';
 
   const section = document.querySelector<HTMLElement>('#comments');
-  if (section) {
-    const list = section.querySelector<HTMLOListElement>('[data-comment-list]')!;
-    const listStatus = section.querySelector<HTMLElement>('[data-comment-list-status]')!;
-    const form = section.querySelector<HTMLFormElement>('[data-comment-form]')!;
-    const author = form.querySelector<HTMLInputElement>('[name=author]')!;
-    const body = form.querySelector<HTMLTextAreaElement>('[name=body]')!;
-    const website = form.querySelector<HTMLInputElement>('[name=website]')!;
-    const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
-    const formStatus = form.querySelector<HTMLElement>('[data-comment-form-status]')!;
-    const reply = form.querySelector<HTMLElement>('[data-comment-reply]')!;
-    const replyLabel = form.querySelector<HTMLElement>('[data-comment-reply-label]')!;
-    const cancel = form.querySelector<HTMLButtonElement>('[data-comment-cancel]')!;
-
-    const slug = location.pathname;
-    const endpoint = '/api/comments';
-    const storageKey = 'vincentko:comment-author';
-    const startedAt = Date.now();
-    const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
-    const items = new Map<string, Comment>();
-    let parentId: string | undefined;
-    let submitting = false;
-
-    try {
-      author.value = localStorage.getItem(storageKey) ?? '';
-    } catch {
-      // The form also works when browser storage is disabled.
-    }
-
-    function selectParent(comment?: Comment) {
-      parentId = comment?.id;
-      reply.hidden = !comment;
-      replyLabel.textContent = comment ? `回复 @${comment.author}` : '';
-    }
-
-    function renderComment(comment: Comment) {
-      const item = document.createElement('li');
-      const meta = document.createElement('div');
-      meta.className = 'comment-meta';
-      const name = document.createElement('strong');
-      name.textContent = comment.author;
-      const time = document.createElement('time');
-      const date = new Date(comment.createdAt);
-      time.dateTime = date.toISOString();
-      time.textContent = dateFormat.format(date);
-      meta.append(name, time);
-
-      const text = document.createElement('p');
-      text.className = 'comment-body';
-      text.textContent = comment.body;
-      item.append(meta, text);
-
-      if (comment.parentId) {
-        item.dataset.reply = '';
-      } else {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = '回复';
-        button.setAttribute('aria-label', `回复 @${comment.author}`);
-        button.addEventListener('click', () => {
-          selectParent(comment);
-          body.focus();
-        });
-        item.append(button);
-      }
-      return item;
-    }
-
-    function renderList() {
-      const ordered = [...items.values()].sort((left, right) => left.createdAt - right.createdAt);
-      const replies = new Map<string, Comment[]>();
-      const roots = [];
-      for (const comment of ordered) {
-        if (!comment.parentId || !items.has(comment.parentId)) {
-          roots.push(comment);
-        } else {
-          const group = replies.get(comment.parentId) ?? [];
-          group.push(comment);
-          replies.set(comment.parentId, group);
-        }
-      }
-      list.replaceChildren(...roots.flatMap((comment) => [comment, ...(replies.get(comment.id) ?? [])]).map(renderComment));
-      listStatus.textContent = items.size ? '' : '还没有评论';
-    }
-
-    async function loadComments() {
-      listStatus.textContent = '评论加载中…';
-      try {
-        const response = await fetch(endpoint + '?slug=' + encodeURIComponent(slug));
-        if (!response.ok) throw new Error();
-        const data: { items: Comment[] } = await response.json();
-        for (const comment of data.items) items.set(comment.id, comment);
-        renderList();
-      } catch {
-        if (items.size === 0) listStatus.textContent = '评论暂时无法加载，请刷新后重试。';
-      }
-    }
-
-    function updateSubmit() {
-      submit.disabled = submitting || !body.value.trim();
-      submit.textContent = submitting ? '发布中…' : '发布评论';
-    }
-
-    cancel.addEventListener('click', () => {
-      selectParent();
-      body.focus();
-    });
-    body.addEventListener('input', updateSubmit);
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (submitting || !body.value.trim()) return;
-      submitting = true;
-      formStatus.textContent = '';
-      updateSubmit();
-      const submittedBody = body.value;
-      const submittedParent = parentId;
-      const submittedAuthor = author.value.trim();
-      try {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slug, author: submittedAuthor, body: submittedBody, parentId, website: website.value, startedAt }),
-        });
-        if (response.status === 429) {
-          formStatus.textContent = '评论发得有点快，请稍后再试。';
-          return;
-        }
-        if (response.status !== 201) {
-          const result: { error?: string } = await response.json();
-          formStatus.textContent = result.error === 'invalid_parent'
-            ? '这条评论已无法回复，可取消回复后重新发布。'
-            : '发布失败，请稍后重试。';
-          return;
-        }
-
-        const comment: Comment = await response.json();
-        items.set(comment.id, comment);
-        renderList();
-        if (body.value === submittedBody) body.value = '';
-        if (parentId === submittedParent) selectParent();
-        formStatus.textContent = '评论已发布。';
-        try {
-          localStorage.setItem(storageKey, submittedAuthor);
-        } catch {
-          // Saving a nickname is optional.
-        }
-      } catch {
-        formStatus.textContent = '发布失败，请稍后重试。';
-      } finally {
-        submitting = false;
-        updateSubmit();
-      }
-    });
-
-    form.hidden = false;
-    updateSubmit();
-    void loadComments();
-  }
+  if (section) mountComments(section);
 </script>
