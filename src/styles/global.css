@@ -45,6 +45,7 @@
   /* Hairlines */
   --line: #e8e5dd;
   --line-strong: #d6d1c7;
+  --line-field: #8f8a80;
 
   /* Accent: blue-black ink, the only chromatic colour (6.8 / 7.1 / 6.3) */
   --accent: #2b5a8c;
@@ -87,6 +88,7 @@ html.dark {
 
   --line: #2a2b30;
   --line-strong: #3b3d43;
+  --line-field: #6b6f77;
 
   --accent: #89abd2; /* 7.5 / 7.1 / 6.5 */
   --on-accent: #16171a;
