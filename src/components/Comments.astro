@@ -103,7 +103,7 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '0x4AAAAAAGyVY_3cIz
     padding: 0.5625rem 0.75rem;
     border: 1px solid var(--line-field);
     border-radius: 0.625rem;
-    background: var(--surface-muted);
+    background: var(--surface);
     color: var(--ink-1);
     font-size: 1rem;
     line-height: 1.65;
@@ -119,6 +119,12 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '0x4AAAAAAGyVY_3cIz
 
   textarea { resize: vertical; }
 
+  .field :is(input, textarea):focus {
+    border-color: var(--accent);
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+
   .form-footer,
   .reply-context:not([hidden]) {
     display: flex;
@@ -133,24 +139,41 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '0x4AAAAAAGyVY_3cIz
     overflow-wrap: anywhere;
   }
 
-  .form-footer button:disabled {
-    background: var(--surface-muted);
-    color: var(--ink-3);
-    border-color: var(--line-strong);
+  .form-footer .btn:disabled {
+    background: color-mix(in oklab, var(--ink-1) 45%, var(--paper));
+    color: var(--paper);
+    border-color: transparent;
     opacity: 1;
     cursor: default;
   }
 
+  .comment-list:not(:empty) {
+    border-bottom: 1px solid var(--line);
+  }
+
   .comment-list :global(li) {
     padding-block: 0.875rem;
-    border-bottom: 1px solid var(--line);
     overflow-wrap: anywhere;
   }
 
+  .comment-list :global(li + li:not([data-reply])) {
+    border-top: 1px solid var(--line);
+  }
+
+  .comment-list :global(li:not([data-reply]):has(+ li[data-reply])) {
+    padding-bottom: 0.75rem;
+  }
+
   .comment-list :global(li[data-reply]) {
-    margin-inline-start: clamp(0.625rem, 3vw, 1.5rem);
-    padding-inline-start: 0.875rem;
-    border-inline-start: 1px solid var(--line);
+    margin-block-end: 0.875rem;
+    padding-block: 0.125rem;
+    padding-inline-start: 1rem;
+    border-inline-start: 2px solid var(--line-strong);
+  }
+
+  .comment-list :global(li[data-reply]:has(+ li[data-reply])) {
+    margin-block-end: 0;
+    padding-block-end: 0.875rem;
   }
 
   .comment-list :global(.comment-meta) {
