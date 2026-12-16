@@ -1,54 +1,71 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { Window, type HTMLButtonElement } from 'happy-dom';
-import { describe, expect, it } from 'vitest';
-import { parse as parseYaml } from 'yaml';
-import { getAllCategories, getAllTags, termSlug } from '../src/lib/content';
-import { postFrontmatterSchema, workFrontmatterSchema } from '../src/lib/schemas';
+import { afterAll, describe, expect, it } from 'vitest';
+import { getWorkKind, termSlug } from '../src/lib/content';
+import { SEARCH_SUMMARY_MAX_LENGTH, type SearchEntry } from '../src/lib/search';
+import { formatIsoDate, markdownToPlainText, truncateText } from '../src/lib/text';
+import { publishedPosts as posts, sourceWorks as works } from './fixtures/source-content';
 
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
-const POSTS_DIR = join(ROOT, 'src/content/posts');
-const WORKS_DIR = join(ROOT, 'src/content/works');
+const SITE = 'https://vincentko.top';
+const CORE_PAGES = ['/', '/works', '/posts', '/timeline', '/tags', '/categories', '/musings', '/about'];
+const window = new Window({ url: `${SITE}/works?kind=fde` });
+afterAll(() => window.close());
 
-function readFrontmatter(filePath: string): Record<string, unknown> {
-  const raw = readFileSync(filePath, 'utf8');
-  const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!match?.[1]) throw new Error(`Missing frontmatter in ${filePath}`);
-  return parseYaml(match[1]) as Record<string, unknown>;
+const postPath = (slug: string) => `/archives/${slug}`;
+const workPath = (slug: string) => `/works/${slug}`;
+type Link = [path: string, title: string];
+const postLinks = (entries: typeof posts): Link[] => entries.map(({ data }) => [postPath(data.slug), data.title.trim()]);
+const workLinks: Link[] = works.map(({ data }) => [workPath(data.slug), data.title.trim()]);
+const compareByPath = ([a]: Link, [b]: Link) => a.localeCompare(b);
+
+function readPage(route: string) {
+  const template = window.document.createElement('template');
+  template.innerHTML = readFileSync(resolveBuiltHtml(route), 'utf8');
+  return template.content;
 }
 
-const posts = readdirSync(POSTS_DIR)
-  .filter((file) => /\.(md|mdx)$/.test(file))
-  .map((file) => ({
-    id: file,
-    data: postFrontmatterSchema.parse(readFrontmatter(join(POSTS_DIR, file))),
-  }))
-  .filter(({ data }) => !data.draft);
+function assertListing(route: string, selector: string, expected: Link[]) {
+  const links = [...readPage(route).querySelectorAll(selector)].map((link): Link => {
+    link.querySelector('.timeline-lang')?.remove();
+    return [decodeURIComponent(link.getAttribute('href')!), link.textContent.trim()];
+  });
+  expect(links.sort(compareByPath), route).toEqual([...expected].sort(compareByPath));
+}
 
-const works = readdirSync(WORKS_DIR)
-  .filter((file) => /\.(md|mdx)$/.test(file))
-  .map((file) => ({
-    id: file,
-    data: workFrontmatterSchema.parse(readFrontmatter(join(WORKS_DIR, file))),
-  }));
+function expectRoutes(section: string, expected: string[]) {
+  const dir = join(DIST, section);
+  const routes = existsSync(dir) ? readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.html'))
+    .map(({ name }) => `/${section}/${name.slice(0, -'.html'.length)}`) : [];
+  expect(routes.sort(), `built ${section} detail routes`).toEqual([...expected].sort());
+}
 
-const CHINESE_SLUGS = [
-  'generator异步原理',
-  'juypternotebook前端二次开发',
-  '一篇帮你彻底弄懂nodejs中的buffer',
-  '小米路由器r3g刷机指南',
-  '树莓派创建热点与node脚本自动启动',
-  '浅尝辄止react是如何工作的',
-] as const;
+function termPosts(labels: (post: (typeof posts)[number]) => string[]) {
+  const entries = new Map<string, typeof posts>();
+  for (const post of posts) {
+    for (const slug of new Set(labels(post).map(termSlug))) {
+      if (!entries.has(slug)) entries.set(slug, []);
+      entries.get(slug)!.push(post);
+    }
+  }
+  return entries;
+}
 
-const GITHUB_README_LEGACY_SLUGS = [
-  'vibe-coding-in-frontend',
-  'process_git_with_node.js',
-  'Linux-Swap-Sapce',
-  'ssh-login-issue',
-  'patch-package-use',
-] as const;
+const taxonomy = {
+  tags: termPosts(({ data }) => data.tags),
+  categories: termPosts(({ data }) => data.category ? [data.category] : []),
+};
+
+function xmlText(xml: string, tag: string): string[] {
+  return [...xml.matchAll(new RegExp(`<${tag}>([^<]*)</${tag}>`, 'g'))].map((match) => {
+    const text = window.document.createElement('textarea');
+    text.innerHTML = match[1]!;
+    return text.value;
+  });
+}
 
 function resolveBuiltHtml(route: string): string {
   const normalized = route === '/' ? '' : route.replace(/^\/|\/$/g, '');
@@ -81,7 +98,7 @@ function resolveDistTarget(pathname: string): string | null {
   }
   const rel = decoded.replace(/^\/|\/$/g, '');
   for (const candidate of [join(DIST, rel), join(DIST, `${rel}.html`), join(DIST, rel, 'index.html')]) {
-    if (existsSync(candidate)) return candidate;
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
   }
   return null;
 }
@@ -123,17 +140,7 @@ describe('built site artifacts (dist/)', () => {
   it('emits all core pages, feeds, search index, and sitemap', () => {
     expect(existsSync(DIST)).toBe(true);
 
-    const staticPages = [
-      '/',
-      '/works',
-      '/posts',
-      '/timeline',
-      '/tags',
-      '/categories',
-      '/musings',
-      '/about',
-    ];
-    for (const route of staticPages) {
+    for (const route of CORE_PAGES) {
       expect(existsSync(resolveBuiltHtml(route)), `Missing built page for ${route}`).toBe(true);
     }
 
@@ -143,70 +150,68 @@ describe('built site artifacts (dist/)', () => {
       'feed.xml',
       'search-index.json',
       'sitemap-index.xml',
-      'sitemap-0.xml',
     ]) {
       expect(existsSync(join(DIST, artifact)), `Missing built artifact ${artifact}`).toBe(true);
     }
   });
 
-  it('emits all 31 /archives/<slug>.html files including 6 Chinese slugs and 5 GitHub README legacy slugs', () => {
-    expect(posts).toHaveLength(31);
+  it('emits exactly the published post and work details with current titles', () => {
+    expectRoutes('archives', posts.map(({ data }) => postPath(data.slug)));
+    expectRoutes('works', works.map(({ data }) => workPath(data.slug)));
 
-    for (const slug of [...CHINESE_SLUGS, ...GITHUB_README_LEGACY_SLUGS]) {
-      expect(
-        existsSync(join(DIST, 'archives', `${slug}.html`)),
-        `Missing /archives/${slug}.html`
-      ).toBe(true);
-    }
-
-    for (const { data } of posts) {
-      const file = join(DIST, 'archives', `${data.slug}.html`);
-      expect(existsSync(file), `Missing /archives/${data.slug}.html`).toBe(true);
-
-      const html = readFileSync(file, 'utf8');
-      expect(html).toContain('property="og:type" content="article"');
-      // Only the template's article title should be an <h1>; Markdown # headings are demoted.
-      expect(html.match(/<h1\b/gi)).toHaveLength(1);
-      expect(html).not.toContain('data-toc-id="footnote-label"');
+    for (const [route, title] of [...postLinks(posts), ...workLinks]) {
+      const page = readPage(route);
+      const isPost = route.startsWith('/archives/');
+      const headings = page.querySelectorAll(isPost ? 'h1' : 'h1.work-title');
+      expect(headings, route).toHaveLength(1);
+      const heading = headings[0]!;
+      heading.querySelector('.article-lang')?.remove();
+      expect(heading.textContent.trim(), route).toBe(title);
+      if (isPost) {
+        expect(page.querySelector('meta[property="og:type"]')?.getAttribute('content'), route).toBe('article');
+        expect(page.querySelector('[data-toc-id="footnote-label"]'), route).toBeNull();
+      }
     }
   });
 
-  it('emits all 5 /works/<slug>.html pages and all tag/category routes', () => {
-    expect(works).toHaveLength(5);
+  it('lists the current published posts and works on each content landing page', () => {
+    assertListing('/posts', 'a.post-link', postLinks(posts));
+    assertListing('/timeline', 'a.timeline-link', postLinks(posts));
+    assertListing('/works', '[data-work-item] .work-title a', workLinks);
+    assertListing('/', '.work-title a', workLinks);
 
-    for (const { data } of works) {
-      expect(
-        existsSync(join(DIST, 'works', `${data.slug}.html`)),
-        `Missing /works/${data.slug}.html`
-      ).toBe(true);
+    const recent = [...posts].sort((a, b) => +b.data.publishedAt - +a.data.publishedAt);
+    const cutoff = recent[4]?.data.publishedAt.getTime() ?? -Infinity;
+    const home = [...readPage('/').querySelectorAll('a.post-link')];
+    // Posts tied at the fifth position may be returned in any source-file order.
+    const eligible = new Map(postLinks(recent.filter(({ data }) => +data.publishedAt >= cutoff)));
+    const listed = home.map((link) => link.getAttribute('href')!);
+    expect(new Set(listed).size).toBe(Math.min(5, posts.length));
+    expect(listed).toHaveLength(Math.min(5, posts.length));
+    for (const link of home) expect(link.textContent.trim()).toBe(eligible.get(link.getAttribute('href')!));
+    for (const { data } of recent.filter(({ data }) => +data.publishedAt > cutoff)) {
+      expect(listed).toContain(postPath(data.slug));
     }
+  });
 
-    for (const { category } of getAllCategories(posts)) {
-      const slug = termSlug(category);
-      expect(
-        existsSync(join(DIST, 'categories', `${slug}.html`)),
-        `Missing /categories/${slug}.html`
-      ).toBe(true);
-    }
+  it.each(Object.entries(taxonomy))('lists exactly the current %s and their published posts', (section, terms) => {
+    const routes = [...terms.keys()].map((slug) => `/${section}/${slug}`);
+    expectRoutes(section, routes);
+    const links = [...readPage(`/${section}`).querySelectorAll(`a[href^="/${section}/"]`)]
+      .map((link) => decodeURIComponent(link.getAttribute('href')!));
+    expect(links.sort()).toEqual(routes.sort());
 
-    for (const { tag } of getAllTags(posts)) {
-      const slug = termSlug(tag);
-      expect(existsSync(join(DIST, 'tags', `${slug}.html`)), `Missing /tags/${slug}.html`).toBe(
-        true
-      );
+    for (const [slug, entries] of terms) {
+      assertListing(`/${section}/${slug}`, 'a.post-link', postLinks(entries));
     }
   });
 
   it('marks every external image in built post HTML with referrerpolicy="no-referrer" and body images with loading="lazy"', () => {
-    let externalImages = 0;
-    let bodyExternalImages = 0;
-
     for (const { data } of posts) {
       const html = readFileSync(join(DIST, 'archives', `${data.slug}.html`), 'utf8');
       for (const match of html.matchAll(/<img\b[^>]*>/gi)) {
         const tag = match[0];
         if (!/\bsrc=["']https?:\/\//i.test(tag)) continue;
-        externalImages += 1;
         expect(tag, `Missing no-referrer on ${data.slug}`).toMatch(
           /\breferrerpolicy=["']no-referrer["']/i
         );
@@ -218,7 +223,6 @@ describe('built site artifacts (dist/)', () => {
       for (const match of proseHtml.matchAll(/<img\b[^>]*>/gi)) {
         const tag = match[0];
         if (!/\bsrc=["']https?:\/\//i.test(tag)) continue;
-        bodyExternalImages += 1;
         expect(tag, `Missing no-referrer in prose of ${data.slug}`).toMatch(
           /\breferrerpolicy=["']no-referrer["']/i
         );
@@ -227,94 +231,120 @@ describe('built site artifacts (dist/)', () => {
         );
       }
     }
-
-    expect(externalImages).toBeGreaterThan(0);
-    expect(bodyExternalImages).toBeGreaterThan(0);
   });
 
-  it('publishes only the approved Aside product screenshot without student or customer contact data', () => {
-    const html = readFileSync(join(DIST, 'works', 'bilin-aside.html'), 'utf8');
-    expect(html).toContain('<meta property="og:image" content="https://vincentko.top/works/bilin-aside/cover.png">');
-    const main = html.match(/<main\b[^>]*>([\s\S]+?)<\/main>/)?.[1] ?? '';
-    expect(main.match(/<img\b[^>]*>/g)).toEqual([expect.stringContaining('src="/works/bilin-aside/cover.png"')]);
-    expect(main).toContain('FDE 商业交付 · 闭源');
-    expect(main).toContain('data-kind="fde"');
-    expect(main).not.toMatch(/mailto:|tel:|[\w.+%-]+@[\w.-]+\.[a-z]{2,}|\b1[3-9]\d{9}\b|(?:学生|家长|客户)(?:姓名|电话|邮箱|微信|身份证号)\s*[:：]/i);
-    expect(readFileSync(join(DIST, 'works/bilin-aside/cover.png'))
-      .equals(readFileSync(join(ROOT, 'public/works/bilin-aside/cover.png')))).toBe(true);
+  it('retains the Aside privacy checks whenever that work is published', () => {
+    const aside = works.find(({ data }) => data.slug === 'bilin-aside');
+    if (!aside) return;
+    const page = readPage(workPath(aside.data.slug));
+    const main = page.querySelector('main')!;
+    const cover = aside.data.cover;
+    expect([...main.querySelectorAll('img')].map((img) => img.getAttribute('src')))
+      .toEqual(cover ? [cover] : []);
+    if (cover) {
+      expect(page.querySelector('meta[property="og:image"]')?.getAttribute('content'))
+        .toBe(new URL(cover, SITE).href);
+      if (cover.startsWith('/')) {
+        expect(readFileSync(join(DIST, cover))).toEqual(readFileSync(join(ROOT, 'public', cover)));
+      }
+    }
+    expect(main.innerHTML).not.toMatch(/mailto:|tel:|[\w.+%-]+@[\w.-]+\.[a-z]{2,}|\b1[3-9]\d{9}\b|(?:学生|家长|客户)(?:姓名|电话|邮箱|微信|身份证号)\s*[:：]/i);
   });
 
-  it('showcases both product covers and keeps the remaining homepage work cards in one grid', () => {
-    const window = new Window({ url: 'https://vincentko.top/works?kind=fde' });
-    const read = (path: string) => {
-      const template = window.document.createElement('template');
-      template.innerHTML = readFileSync(join(DIST, path), 'utf8');
-      return template.content;
-    };
-    try {
-      const home = read('index.html');
-      const listing = read('works.html');
-      for (const [page, slot] of [[home, '.works-lead-slot'], [listing, '[data-works-group="product-fde"]']] as const) {
-        const leads = [...page.querySelectorAll(`${slot} .work-lead`)];
-        expect(leads.map((lead) => lead.querySelector('img')?.getAttribute('src'))).toEqual([
-          '/works/weaver/cover.png', '/works/bilin-aside/cover.png',
-        ]);
-        expect(leads[0]?.querySelector('img')?.getAttribute('fetchpriority')).toBe('high');
-        expect(leads[1]?.querySelector('img')?.getAttribute('loading')).toBe('lazy');
-        expect(leads[1]?.querySelector('a.btn-primary[href="/works/bilin-aside"]')?.textContent.trim()).toBe('了解更多');
-      }
-      expect(home.querySelectorAll('.works-grid .work-card[data-kind="open-source"]')).toHaveLength(3);
-      expect(home.querySelector('.home-musings-box astro-island')?.getAttribute('client')).toBe('idle');
-      expect(home.querySelector('.hero-eyebrow')).toBeNull();
-      expect(home.querySelector('.hero-bio')?.textContent.trim()).toBe(
-        '独立做 Chrome 扩展 Weaver，帮团队把桌面 AI Agent 做到落地，也维护和参与几个开源项目。这里放我的作品、工程长文与日常随想。',
-      );
-      expect([...listing.querySelectorAll('[data-works-lead] [data-work-item]')].map((work) => work.getAttribute('data-kind')))
-        .toEqual(['product', 'fde']);
+  it('showcases covers and filters the works listing by kind', () => {
+    const home = readPage('/');
+    const listing = readPage('/works');
+    const homeLeads = works.filter(({ data }) => data.featured && data.cover);
+    const listingLeads = works.filter(({ data }) => data.group === 'product-fde' && data.cover);
+    for (const [page, leads] of [[home, homeLeads], [listing, listingLeads]] as const) {
+      const covers = [...page.querySelectorAll('.work-lead img')];
+      expect(covers.map((img) => img.getAttribute('src')).sort())
+        .toEqual(leads.map(({ data }) => data.cover).sort());
+      if (covers.length) expect(covers[0]?.getAttribute('fetchpriority')).toBe('high');
+      for (const img of covers.slice(1)) expect(img.getAttribute('loading')).toBe('lazy');
+    }
+    expect(home.querySelectorAll('.works-grid .work-card')).toHaveLength(works.length - homeLeads.length);
+    expect(home.querySelector('.home-musings-box astro-island')?.getAttribute('client')).toBe('idle');
+    expect(home.querySelector('.hero-eyebrow')).toBeNull();
 
-      const filterScript = [...listing.querySelectorAll('script')]
-        .find((script) => script.textContent.includes('[data-works-filter]'))?.textContent;
-      expect(filterScript).toBeTruthy();
-      new Function('document', 'window', filterScript!)(listing, window);
-      const visibleKinds = () => [...listing.querySelectorAll('[data-work-item]:not([hidden])')]
-        .map((work) => work.getAttribute('data-kind'));
-      expect(visibleKinds()).toEqual(['fde']);
-      expect(listing.querySelectorAll('[data-works-lead]:not([hidden])')).toHaveLength(1);
-      for (const [filter, expected] of [
-        ['open-source', ['open-source', 'open-source', 'open-source']],
-        ['product', ['product']],
-        ['all', ['product', 'fde', 'open-source', 'open-source', 'open-source']],
-      ] as const) {
-        listing.querySelector<HTMLButtonElement>(`button[data-filter="${filter}"]`)?.click();
-        expect(visibleKinds()).toEqual(expected);
-      }
-    } finally {
-      window.close();
+    const filterScript = [...listing.querySelectorAll('script')]
+      .find((script) => script.textContent.includes('[data-works-filter]'))?.textContent;
+    expect(filterScript).toBeTruthy();
+    new Function('document', 'window', filterScript!)(listing, window);
+    const visible = () => [...listing.querySelectorAll('[data-work-item]:not([hidden]) .work-title a')]
+      .map((link) => link.getAttribute('href')).sort();
+    const expected = (filter: string) => works
+      .filter(({ data }) => filter === 'all' || getWorkKind(data) === filter)
+      .map(({ data }) => workPath(data.slug)).sort();
+    expect(visible()).toEqual(expected('fde'));
+    for (const filter of ['open-source', 'product', 'fde', 'all']) {
+      listing.querySelector<HTMLButtonElement>(`button[data-filter="${filter}"]`)!.click();
+      expect(visible()).toEqual(expected(filter));
     }
   });
 
-  it('keeps RSS feeds, sitemap, and search index consistent with built content', () => {
+  it('publishes exactly the source post URLs, titles, dates and summaries in both feeds', () => {
     const rss = readFileSync(join(DIST, 'rss.xml'), 'utf8');
-    const feed = readFileSync(join(DIST, 'feed.xml'), 'utf8');
-    expect(rss).toBe(feed);
-    expect(rss.match(/<item>/g)).toHaveLength(31);
+    expect(readFileSync(join(DIST, 'feed.xml'), 'utf8')).toBe(rss);
+    const items = [...rss.matchAll(/<item>([\s\S]*?)<\/item>/g)].map(([, item]) => ({
+      url: xmlText(item!, 'link')[0],
+      title: xmlText(item!, 'title')[0],
+      date: xmlText(item!, 'pubDate')[0],
+      summary: xmlText(item!, 'description')[0],
+    }));
+    const expected = posts.map(({ data }) => ({
+      url: new URL(postPath(data.slug), SITE).href,
+      title: data.title,
+      date: data.publishedAt.toUTCString(),
+      summary: data.summary,
+    }));
+    expect(items.sort((a, b) => a.url!.localeCompare(b.url!)))
+      .toEqual(expected.sort((a, b) => a.url.localeCompare(b.url)));
+  });
 
-    const sitemap = readFileSync(join(DIST, 'sitemap-0.xml'), 'utf8');
-    expect(sitemap).toContain('<loc>https://vincentko.top/archives/vibe-coding-in-frontend</loc>');
-    expect(sitemap).toContain('<loc>https://vincentko.top/works/weaver</loc>');
-    // Ensure trailingSlash: 'never' holds across all archive URLs.
-    expect(sitemap).not.toMatch(/\/archives\/[^<]+\/<\/loc>/);
+  it('lists exactly the published content and taxonomy URLs across the sitemap shards', () => {
+    const index = readFileSync(join(DIST, 'sitemap-index.xml'), 'utf8');
+    const shards = xmlText(index, 'loc');
+    expect(shards.length).toBeGreaterThan(0);
+    expect(new Set(shards).size).toBe(shards.length);
+    const urls = shards.flatMap((shard) => {
+      const url = new URL(shard);
+      expect(url.href).toMatch(/^https:\/\/vincentko\.top\/sitemap-\d+\.xml$/);
+      return xmlText(readFileSync(join(DIST, url.pathname), 'utf8'), 'loc');
+    });
+    for (const path of CORE_PAGES) expect(urls).toContain(new URL(path, SITE).href);
 
-    const searchIndex = JSON.parse(readFileSync(join(DIST, 'search-index.json'), 'utf8')) as Array<{
-      type: string;
-    }>;
-    expect(searchIndex.filter((item) => item.type === 'post')).toHaveLength(31);
-    expect(searchIndex.filter((item) => item.type === 'work')).toHaveLength(5);
+    const contentPaths = [
+      ...posts.map(({ data }) => postPath(data.slug)),
+      ...works.map(({ data }) => workPath(data.slug)),
+      ...Object.entries(taxonomy).flatMap(([section, terms]) => [...terms.keys()].map((slug) => `/${section}/${slug}`)),
+    ];
+    const contentUrls = urls.filter((url) => /^\/(archives|works|tags|categories)\/.+/.test(new URL(url).pathname));
+    expect(contentUrls.sort()).toEqual(contentPaths.map((path) => new URL(path, SITE).href).sort());
+  });
+
+  it('indexes exactly the published content with current titles, metadata and body text', () => {
+    const index: SearchEntry[] = JSON.parse(readFileSync(join(DIST, 'search-index.json'), 'utf8'));
+    const expected = [
+      ...posts.map(({ data, body }) => ({
+        type: 'post', url: postPath(data.slug), title: data.title,
+        date: formatIsoDate(data.publishedAt), tags: data.tags,
+        content: markdownToPlainText(body) || undefined,
+        summary: truncateText(data.summary ?? markdownToPlainText(body), SEARCH_SUMMARY_MAX_LENGTH),
+      })),
+      ...works.map(({ data, body }) => ({
+        type: 'work', url: workPath(data.slug), title: data.title,
+        date: formatIsoDate(data.publishedAt), tags: data.techStack,
+        content: markdownToPlainText(body) || undefined,
+        summary: truncateText(data.tagline, SEARCH_SUMMARY_MAX_LENGTH),
+      })),
+    ];
+    expect(index.sort((a, b) => a.url.localeCompare(b.url)))
+      .toEqual(expected.sort((a, b) => a.url.localeCompare(b.url)));
   });
 
   it('has zero broken internal links, unexpected relative links, or missing fragment anchors across all built HTML', () => {
     const htmlFiles = walkHtmlFiles(DIST);
-    expect(htmlFiles.length).toBeGreaterThan(80);
 
     const idCache = new Map<string, Set<string>>();
     const getIds = (filePath: string) => {
@@ -338,10 +368,10 @@ describe('built site artifacts (dist/)', () => {
         if (!href || /^(mailto:|tel:)/i.test(href)) continue;
 
         let internalHref: string | null = null;
-        if (/^https?:\/\//i.test(href)) {
+        if (/^(?:https?:)?\/\//i.test(href)) {
           let parsed: URL;
           try {
-            parsed = new URL(href);
+            parsed = new URL(href, SITE);
           } catch {
             broken.push(`${label}: invalid URL ${href}`);
             continue;

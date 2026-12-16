@@ -1,0 +1,124 @@
+name: Deploy Cloudflare Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        # The exact pnpm version comes from package.json#packageManager.
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Verify site
+        env:
+          PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.PUBLIC_TURNSTILE_SITE_KEY }}
+        run: |
+          : "${PUBLIC_TURNSTILE_SITE_KEY:?Set the PUBLIC_TURNSTILE_SITE_KEY repository variable}"
+          pnpm verify
+
+      - name: Add and validate release metadata
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code HEAD -- wrangler.jsonc
+          printf '{"sha":"%s"}\n' "$GITHUB_SHA" > dist/release.json
+          jq -es --arg sha "$GITHUB_SHA" '. == [{sha: $sha}]' dist/release.json
+          test -s dist/_worker.js/index.js
+          test -s dist/_routes.json
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pages-release
+          path: |
+            dist/
+            wrangler.jsonc
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: vincentko-site-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pages-release
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Validate release artifact and install Wrangler
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          jq -es --arg sha "$GITHUB_SHA" '. == [{sha: $sha}]' dist/release.json
+          test -s wrangler.jsonc
+          test -s dist/_worker.js/index.js
+          test -s dist/_routes.json
+          npm install --prefix "$RUNNER_TEMP/pages-cli" --no-save --no-audit --no-fund wrangler@4.59.2
+
+      - name: Check current main SHA
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          [[ "$remote_sha" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$remote_sha" != "$GITHUB_SHA" ]]; then
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            echo "::notice::Release $GITHUB_SHA superseded by main at $remote_sha"
+            echo "Release \`$GITHUB_SHA\` superseded by main at \`$remote_sha\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload to Cloudflare Pages
+        if: steps.freshness.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Set the production CLOUDFLARE_ACCOUNT_ID variable}"
+          : "${CLOUDFLARE_API_TOKEN:?Set the production CLOUDFLARE_API_TOKEN secret}"
+          "$RUNNER_TEMP/pages-cli/node_modules/.bin/wrangler" pages deploy ./dist \
+            --project-name 'vincentko-site' --branch 'main' --commit-hash "$GITHUB_SHA"
+
+      - name: Verify production release
+        if: steps.freshness.outputs.deploy == 'true'
+        run: |
+          set -o pipefail
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error --max-time 10 \
+                "https://vincentko.top/release.json?check=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt" \
+                | jq -es --arg sha "$GITHUB_SHA" '. == [{sha: $sha}]' >/dev/null; then
+              echo "Verified production release $GITHUB_SHA."
+              exit 0
+            fi
+            if [[ "$attempt" != 12 ]]; then sleep 5; fi
+          done
+          echo "::error::The production domain did not report release $GITHUB_SHA."
+          exit 1

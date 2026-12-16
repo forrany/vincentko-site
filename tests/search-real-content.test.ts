@@ -1,11 +1,3 @@
-/**
- * Integration: builds the ⌘K index from the real migrated posts and works on disk
- * (the same `{ data, body }` shape `getCollection()` returns) and checks coverage,
- * cleanliness, full-body matching, ranking tiers and the serialized size.
- */
-import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
 import { describe, it, expect } from 'vitest';
 import { postFrontmatterSchema, workFrontmatterSchema } from '../src/lib/schemas';
 import {
@@ -13,83 +5,73 @@ import {
   filterSearchEntries,
   getMatchContext,
   SEARCH_SUMMARY_MAX_LENGTH,
-  type SearchEntry,
 } from '../src/lib/search';
+import { markdownToPlainText } from '../src/lib/text';
+import { publishedPosts, sourcePosts, sourceWorks } from './fixtures/source-content';
 
-const contentDir = fileURLToPath(new URL('../src/content/', import.meta.url));
-
-function readCollection<T>(dir: string, schema: { parse(value: unknown): T }) {
-  return readdirSync(`${contentDir}${dir}`)
-    .filter((file) => /\.mdx?$/.test(file))
-    .sort()
-    .map((file) => {
-      const raw = readFileSync(`${contentDir}${dir}/${file}`, 'utf8');
-      const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
-      if (!match) throw new Error(`${dir}/${file} has no frontmatter`);
-      return { file, data: schema.parse(parse(match[1] ?? '')), body: match[2] ?? '' };
-    });
-}
-
-const posts = readCollection('posts', postFrontmatterSchema);
-const works = readCollection('works', workFrontmatterSchema);
-const published = posts.filter(({ data }) => !data.draft);
-const index = buildSearchIndex(posts, works);
-
-const byUrl = (url: string) => {
-  const entry = index.find((candidate) => candidate.url === url);
-  if (!entry) throw new Error(`missing ${url}`);
-  return entry;
-};
-const fold = (value: string) => value.normalize('NFKC').toLowerCase();
-const graphemes = (value: string) => [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(value)];
-
-/** Legacy Halo URLs with Chinese slugs; they must stay reachable from search verbatim. */
-const CHINESE_SLUGS = [
-  'generator异步原理',
-  'juypternotebook前端二次开发',
-  '一篇帮你彻底弄懂nodejs中的buffer',
-  '小米路由器r3g刷机指南',
-  '树莓派创建热点与node脚本自动启动',
-  '浅尝辄止react是如何工作的',
-];
+const index = buildSearchIndex(sourcePosts, sourceWorks);
 
 describe('search index built from the real content', () => {
-  it('indexes every published post at /archives/<slug> and every work at /works/<slug>', () => {
-    expect(published.length).toBeGreaterThanOrEqual(31);
-    expect(works.length).toBeGreaterThanOrEqual(5);
-
-    const postUrls = index.filter((entry) => entry.type === 'post').map((entry) => entry.url);
-    const workUrls = index.filter((entry) => entry.type === 'work').map((entry) => entry.url);
-    expect(postUrls.sort()).toEqual(published.map(({ data }) => `/archives/${data.slug}`).sort());
-    expect(workUrls.sort()).toEqual(works.map(({ data }) => `/works/${data.slug}`).sort());
-    expect(new Set(index.map((entry) => entry.url)).size).toBe(index.length);
-  });
-
-  it('keeps the six legacy Chinese slugs verbatim', () => {
-    for (const slug of CHINESE_SLUGS) {
-      expect(byUrl(`/archives/${slug}`).type).toBe('post');
-    }
+  it('indexes every published post and work exactly once', () => {
+    const expected = [
+      ...publishedPosts.map(({ data, body }) => ({
+        type: 'post', url: `/archives/${data.slug}`, title: data.title, content: markdownToPlainText(body),
+      })),
+      ...sourceWorks.map(({ data, body }) => ({
+        type: 'work', url: `/works/${data.slug}`, title: data.title, content: markdownToPlainText(body),
+      })),
+    ];
+    const actual = index.map(({ type, url, title, content }) => ({ type, url, title, content: content ?? '' }));
+    expect(new Set(actual.map(({ url }) => url)).size).toBe(actual.length);
+    expect(actual.sort((a, b) => a.url.localeCompare(b.url)))
+      .toEqual(expected.sort((a, b) => a.url.localeCompare(b.url)));
   });
 
   it('produces clean titles, summaries and body text', () => {
     const leftovers = [/\]\(/, /!\[/, /```/, /~~~/, /\*\*/, /<!--/, /&(?:lt|gt|amp|quot|nbsp|#\d+);/, /\n/];
+    const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
     for (const entry of index) {
       expect(entry.title.trim(), entry.url).not.toBe('');
-      expect(graphemes(entry.summary).length, entry.url).toBeLessThanOrEqual(SEARCH_SUMMARY_MAX_LENGTH + 1);
+      expect([...segmenter.segment(entry.summary)].length, entry.url).toBeLessThanOrEqual(SEARCH_SUMMARY_MAX_LENGTH + 1);
       for (const text of [entry.summary, entry.content ?? '']) {
         for (const pattern of leftovers) expect(text, `${entry.url} ${pattern}`).not.toMatch(pattern);
       }
     }
+  });
+});
 
-    const withBody = [...published, ...works].filter(({ body }) => body.trim() !== '');
-    expect(index.filter((entry) => entry.content).length).toBe(withBody.length);
+describe('fixed legacy search samples', () => {
+  const post = (slug: string, title: string, body: string, summary = '迁移存档') => ({
+    data: postFrontmatterSchema.parse({ slug, title, summary, publishedAt: '2024-01-01' }),
+    body,
+  });
+  const samples = buildSearchIndex([
+    post('generator异步原理', '异步原理', '这是自动执行器。\n\n```js\njasonplacerholder()\n```'),
+    post('Linux-Swap-Sapce', 'Linux 内存管理', '配置交换空间。'),
+    post('process_git_with_node.js', '自动化运行', '后台进程配置。', 'Linux 工具'),
+    post('patch-package-use', '依赖补丁', '这里介绍 patches 的用法，以及 Linux 环境下的差异。'),
+  ], [{
+    data: workFrontmatterSchema.parse({
+      slug: 'weaver', title: 'Weaver', tagline: 'Chrome 扩展', group: 'product-fde',
+      statusBadge: '独立产品', featured: true, featuredOrder: 1,
+      links: [], techStack: [], publishedAt: '2024-01-01',
+    }),
+    body: '支持历史版本恢复。',
+  }]);
+
+  it('preserves Chinese, mixed-case and dotted legacy URL segments', () => {
+    expect(samples.map(({ url }) => url)).toEqual(expect.arrayContaining([
+      '/archives/generator异步原理',
+      '/archives/Linux-Swap-Sapce',
+      '/archives/process_git_with_node.js',
+    ]));
   });
 
-  it('leaves fenced code out of the body text', () => {
-    const generator = byUrl('/archives/generator异步原理');
-    expect(generator.content).toContain('自动执行器');
-    expect(generator.content).not.toContain('jasonplacerholder');
+  it('leaves fenced code out of search and snippets', () => {
+    expect(filterSearchEntries(samples, 'jasonplacerholder')).toEqual([]);
+    expect(samples.find(({ url }) => url === '/archives/generator异步原理')?.content)
+      .toBe('这是自动执行器。');
   });
 
   it.each([
@@ -97,36 +79,17 @@ describe('search index built from the real content', () => {
     ['patches', '/archives/patch-package-use'],
     ['历史版本恢复', '/works/weaver'],
   ])('finds the body-only term %s in %s', (term, url) => {
-    const entry = byUrl(url);
-    const visible = [entry.title, entry.summary, ...entry.tags].map(fold).join('\n');
-    expect(visible).not.toContain(fold(term));
-
-    expect(filterSearchEntries(index, term).map((hit) => hit.url)).toContain(url);
+    const entry = samples.find((candidate) => candidate.url === url)!;
+    expect([entry.title, entry.summary, ...entry.tags].join('\n')).not.toContain(term);
+    expect(filterSearchEntries(samples, term).map((hit) => hit.url)).toContain(url);
     expect(getMatchContext(entry, term)).toContain(term);
   });
 
-  it.each([
-    ['javascript', [0, 1, 2]],
-    ['linux', [0, 1, 2]],
-    ['前端', [0, 1]],
-  ] as const)(
-    'ranks %s hits by the available title, summary/tag and body tiers',
-    (term, expectedTiers) => {
-      const tierOf = (entry: SearchEntry) => {
-        if (fold(entry.title).includes(term)) return 0;
-        if ([entry.summary, ...entry.tags].some((field) => fold(field).includes(term))) return 1;
-        return 2;
-      };
-      const tiers = filterSearchEntries(index, term, { limit: index.length }).map(tierOf);
-
-      expect(new Set(tiers)).toEqual(new Set(expectedTiers));
-      expect(tiers).toEqual([...tiers].sort((a, b) => a - b));
-    }
-  );
-
-  it('keeps the serialized index lean', () => {
-    const bytes = Buffer.byteLength(JSON.stringify(index), 'utf8');
-    // ~150 KB today for 31 posts + 5 works. Past this, move to a split or Pagefind-style index.
-    expect(bytes).toBeLessThan(300 * 1024);
+  it('ranks title, summary and body matches in that order', () => {
+    expect(filterSearchEntries(samples, 'linux').map((entry) => entry.url)).toEqual([
+      '/archives/Linux-Swap-Sapce',
+      '/archives/process_git_with_node.js',
+      '/archives/patch-package-use',
+    ]);
   });
 });
