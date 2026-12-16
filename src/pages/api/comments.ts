@@ -3,6 +3,7 @@ import {
   articleFor, digestTags, isId, json, nowSeconds, OWNER_NICK, parseCursor, problem, readBodyText, readJson, withStore,
 } from '../../lib/comments-http';
 import { publicComment, type Submission } from '../../lib/comments-store';
+import { hasCommentPass, issueCommentPass } from '../../lib/comments-pass';
 import { turnstileMode, verifyTurnstile } from '../../lib/comments-turnstile';
 
 export const prerender = false;
@@ -71,15 +72,13 @@ export const POST = withStore(async ({ request, url }, store, env) => {
   const previous = await replay();
   if (previous) return previous;
   if (links.length >= 2) return problem('rejected', 400);
-  if (typeof turnstileToken !== 'string' || !turnstileToken || turnstileToken.length > 2048) {
-    return problem('turnstile_failed', 400);
-  }
-
-  const proofTag = mode.test && turnstileToken === 'XXXX.DUMMY.TOKEN.XXXX'
-    ? await tag('test-widget-proof', requestKey)
-    : await tag('proof', turnstileToken);
-  const verificationTag = await tag('verification', requestKey, turnstileToken);
-  const verificationKey = `${verificationTag.slice(0, 8)}-${verificationTag.slice(8, 12)}-4${verificationTag.slice(13, 16)}-a${verificationTag.slice(17, 20)}-${verificationTag.slice(20, 32)}`;
+  const verifiedSession = await hasCommentPass(env, request, nowSeconds());
+  const token = typeof turnstileToken === 'string' && turnstileToken.length <= 2048 ? turnstileToken : '';
+  if (!verifiedSession && !token) return problem('turnstile_required', 400);
+  // A session can cover several submissions. Each still needs its own unique guard proof.
+  const proofTag = verifiedSession ? await tag('session-proof', requestKey)
+    : mode.test && token === 'XXXX.DUMMY.TOKEN.XXXX' ? await tag('test-widget-proof', requestKey)
+      : await tag('proof', token);
 
   const item: Submission = {
     id: crypto.randomUUID(), article, parentId, nick: nickname, body, state, at, ipTag, requestTag, contentTag, proofTag, payloadTag,
@@ -94,18 +93,27 @@ export const POST = withStore(async ({ request, url }, store, env) => {
 
   const preflight = await rejection();
   if (preflight) return (await replay()) ?? preflight;
-  try {
-    if (!await verifyTurnstile(mode.secret, mode.test, turnstileToken, ip, verificationKey)) {
-      return (await replay()) ?? problem('turnstile_failed', 400);
+  let pass: string | undefined;
+  if (!verifiedSession) {
+    const verificationTag = await tag('verification', requestKey, token);
+    const verificationKey = `${verificationTag.slice(0, 8)}-${verificationTag.slice(8, 12)}-4${verificationTag.slice(13, 16)}-a${verificationTag.slice(17, 20)}-${verificationTag.slice(20, 32)}`;
+    try {
+      if (!await verifyTurnstile(mode.secret, mode.test, token, ip, verificationKey)) {
+        return (await replay()) ?? problem('turnstile_failed', 400);
+      }
+      pass = await issueCommentPass(env, nowSeconds());
+    } catch {
+      return problem('verification_unavailable', 503);
     }
-  } catch {
-    return problem('verification_unavailable', 503);
   }
 
   // Timestamp admission after validation so network latency cannot shorten the rate window.
   item.at = nowSeconds();
   const saved = await store.submit(item);
-  if (saved) return state === 'pending' ? json({ status: 'pending' }, 202) : json(publicComment(saved), 201);
+  if (saved) {
+    const headers = pass ? { 'Set-Cookie': pass } : undefined;
+    return state === 'pending' ? json({ status: 'pending' }, 202, headers) : json(publicComment(saved), 201, headers);
+  }
   return (await replay()) ?? (await rejection()) ?? problem('submission_conflict', 409);
 });
 

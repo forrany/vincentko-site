@@ -15,6 +15,7 @@ interface CommentsDB {
 export interface CommentsEnv {
   COMMENTS_DB?: CommentsDB;
   COMMENTS_HMAC_SECRET?: string;
+  COMMENTS_PASS_SECRET?: string;
   COMMENTS_ADMIN_TOKEN?: string;
   TURNSTILE_SECRET_KEY?: string;
   COMMENTS_TURNSTILE_TEST?: string;

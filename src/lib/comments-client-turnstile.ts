@@ -15,6 +15,7 @@ interface TurnstileAPI {
   }): string;
   reset(id: string): void;
   execute(id: string): void;
+  remove(id: string): void;
 }
 
 type TurnstileWindow = Window & { turnstile?: TurnstileAPI };
@@ -118,6 +119,12 @@ export function createCommentChallenge(element: HTMLElement, sitekey: string, ex
     async reset() {
       const ready = await widget?.catch(() => undefined);
       ready?.api.reset(ready.id);
+    },
+    async remove() {
+      const ready = widget;
+      widget = undefined;
+      const rendered = await ready?.catch(() => undefined);
+      rendered?.api.remove(rendered.id);
     },
   };
 }

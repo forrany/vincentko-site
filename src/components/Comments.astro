@@ -36,7 +36,7 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '0x4AAAAAAGyVY_3cIz
     </div>
     <details class="note comment-privacy">
       <summary>评论与隐私</summary>
-      <p>发布后昵称和正文会公开。Cloudflare Turnstile 会处理浏览器信号以防止滥用；防刷记录满 24 小时、待审评论满 7 天后会在后续请求中清理。需要删评可<a href={`mailto:${SITE.email}`}>邮件联系站长</a>。</p>
+      <p>发布后昵称和正文会公开。Cloudflare Turnstile 会处理浏览器信号以防止滥用；验证通过后，此浏览器可在 30 天内免重复验证。防刷记录满 24 小时、待审评论满 7 天后会在后续请求中清理。需要删评可<a href={`mailto:${SITE.email}`}>邮件联系站长</a>。</p>
     </details>
   </form>
 </section>

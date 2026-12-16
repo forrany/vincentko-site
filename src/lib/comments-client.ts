@@ -27,6 +27,7 @@ export function mountComments(section: HTMLElement) {
   let parentId: string | null = null;
   let submitting = false;
   let attempt: { fingerprint: string; key: string; token?: string } | undefined;
+  let sessionCheck: Promise<boolean> | undefined;
 
   const challenge = createCommentChallenge(verification, section.dataset.siteKey ?? '', () => {
     if (attempt) attempt.token = undefined;
@@ -163,13 +164,27 @@ export function mountComments(section: HTMLElement) {
     void challenge.reset();
   }
 
+  function turnstileRequired() {
+    sessionCheck ??= fetch('/api/comments/session', { signal: AbortSignal.timeout(5000) })
+      .then(async (response) => {
+        if (!response.ok) return true;
+        const session: { turnstileRequired?: boolean } = await response.json();
+        return session.turnstileRequired !== false;
+      })
+      .catch(() => true);
+    return sessionCheck;
+  }
+
   cancel.addEventListener('click', () => {
     selectParent();
     body.focus();
   });
   body.addEventListener('input', updateSubmit);
   form.addEventListener('focusin', (event) => {
-    if (event.target === nick || event.target === body) void challenge.prepare().catch(() => {});
+    if (event.target !== nick && event.target !== body) return;
+    void turnstileRequired()
+      .then((required) => required ? challenge.prepare() : undefined)
+      .catch(() => {});
   });
   more.addEventListener('click', async () => {
     if (!nextCursor) return;
@@ -193,20 +208,35 @@ export function mountComments(section: HTMLElement) {
     }
     const submission = attempt;
     try {
-      try {
-        submission.token ??= await challenge.execute();
-      } catch {
-        formStatus.textContent = '暂时无法完成人机验证，草稿已保留，请重试。';
-        contact.hidden = false;
-        return;
+      async function send(token?: string) {
+        return fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...draft, requestKey: submission.key, turnstileToken: token }),
+          signal: AbortSignal.timeout(15_000),
+        });
       }
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...draft, requestKey: submission.key, turnstileToken: submission.token }),
-        signal: AbortSignal.timeout(15_000),
-      });
+      let response: Response | undefined;
+      if (!await turnstileRequired()) {
+        response = await send();
+        if ((response.status === 400 || response.status === 403)
+          && (await response.clone().json().catch(() => null))?.error === 'turnstile_required') {
+          sessionCheck = Promise.resolve(true);
+          formStatus.textContent = '验证已过期，请完成人机验证。草稿已保留。';
+          response = undefined;
+        }
+      }
+      if (!response) {
+        try {
+          submission.token ??= await challenge.execute();
+        } catch {
+          formStatus.textContent = '暂时无法完成人机验证，草稿已保留，请重试。';
+          contact.hidden = false;
+          return;
+        }
+        response = await send(submission.token);
+      }
       if (response.status !== 201 && response.status !== 202) {
         const result: { error?: string } = await response.json();
         if (response.status !== 503) resetVerification();
@@ -227,6 +257,7 @@ export function mountComments(section: HTMLElement) {
             formStatus.textContent = '未能受理这条评论，请检查正文和链接。';
             break;
           case 'turnstile_failed':
+          case 'turnstile_required':
           case 'verification_unavailable':
             formStatus.textContent = '人机验证暂不可用，草稿已保留，请重试。';
             contact.hidden = false;
@@ -243,8 +274,9 @@ export function mountComments(section: HTMLElement) {
       }
       if (body.value.trim() === draft.body) body.value = '';
       if (parentId === draft.parentId) selectParent();
-      resetVerification();
       attempt = undefined;
+      sessionCheck = undefined;
+      void challenge.remove().catch(() => {});
       formStatus.textContent = response.status === 202 ? '评论已受理，审核通过后会显示。' : '评论已发布。';
       try {
         localStorage.setItem(storageKey, draft.nick);
