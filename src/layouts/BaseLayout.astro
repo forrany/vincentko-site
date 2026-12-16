@@ -41,7 +41,8 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#faf9f6" />
+    <meta name="theme-color" content="#FAFAFA" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)" />
 
     {
       /*
@@ -54,9 +55,7 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
       (() => {
         const root = document.documentElement;
         const KEY = 'vk:theme';
-        const colors = { light: '#faf9f6', dark: '#16171a' };
         const media = window.matchMedia('(prefers-color-scheme: dark)');
-        const meta = document.querySelector('meta[name="theme-color"]');
 
         const stored = () => {
           try {
@@ -69,7 +68,6 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
         const current = () => (root.classList.contains('dark') ? 'dark' : 'light');
         const apply = (theme) => {
           root.classList.toggle('dark', theme === 'dark');
-          meta?.setAttribute('content', colors[theme]);
         };
         const announce = (theme, source) => {
           window.dispatchEvent(new CustomEvent('theme-change', { detail: { theme, source } }));
@@ -129,7 +127,9 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
     <meta name="generator" content={Astro.generator} />
     <meta name="format-detection" content="telephone=no" />
     <link rel="canonical" href={canonicalUrl} />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
     <link rel="alternate" type="application/rss+xml" title={SITE.name} href="/rss.xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
 

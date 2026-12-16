@@ -92,6 +92,32 @@ function collectIds(html: string): Set<string> {
 }
 
 describe('built site artifacts (dist/)', () => {
+  it('includes the shared favicons and system theme colors on every HTML page', () => {
+    const links = [
+      '<link rel="icon" href="/favicon.ico" sizes="32x32">',
+      '<link rel="icon" href="/favicon.svg" type="image/svg+xml">',
+      '<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">',
+    ];
+    for (const file of walkHtmlFiles(DIST)) {
+      const head = readFileSync(file, 'utf8').split('</head>')[0]!;
+      const icons = head.match(/<link rel="(?:icon|apple-touch-icon)"[^>]*>/g);
+      expect(icons, file).toEqual(links);
+      expect(head, file).toContain('<meta name="theme-color" content="#FAFAFA" media="(prefers-color-scheme: light)">');
+      expect(head, file).toContain('<meta name="theme-color" content="#111113" media="(prefers-color-scheme: dark)">');
+    }
+    for (const asset of ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png']) {
+      expect(readFileSync(join(DIST, asset))).toEqual(readFileSync(join(ROOT, 'public', asset)));
+    }
+  });
+
+  it('renders a configured Giscus host on every published article', () => {
+    for (const { data } of posts) {
+      const html = readFileSync(resolveBuiltHtml(`/archives/${data.slug}`), 'utf8');
+      expect(html, data.slug).toMatch(/<div[^>]+data-giscus-host[^>]+data-giscus-attributes=/);
+      expect(html, data.slug).not.toContain('评论区还在接入 GitHub Discussions');
+    }
+  });
+
   it('emits all core pages, feeds, search index, and sitemap', () => {
     expect(existsSync(DIST)).toBe(true);
 

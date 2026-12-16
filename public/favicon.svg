@@ -1,19 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
   <style>
-    .plate { fill: #22211e; }
-    .ink { fill: #faf9f6; }
-    .dot { fill: #89abd2; }
+    .bg { fill: #111113; }
+    .fg { fill: #FAFAFA; }
+    .cursor { fill: #38BDF8; }
     @media (prefers-color-scheme: dark) {
-      .plate { fill: #e8e6e1; }
-      .ink { fill: #16171a; }
-      .dot { fill: #2b5a8c; }
+      .bg { fill: #F4F4F5; }
+      .fg { fill: #111113; }
+      .cursor { fill: #0284C7; }
     }
   </style>
-  <rect class="plate" width="32" height="32" rx="7" />
-  <!-- 言: dot, long stroke, two short strokes, 口 -->
-  <rect class="dot" x="14.5" y="4.4" width="3" height="3" rx="0.6" />
-  <rect class="ink" x="7" y="8.8" width="18" height="2.3" rx="0.4" />
-  <rect class="ink" x="10" y="12.8" width="12" height="2.1" rx="0.4" />
-  <rect class="ink" x="10" y="16.4" width="12" height="2.1" rx="0.4" />
-  <path class="ink" fill-rule="evenodd" d="M10 20.2h12v7.4H10z M12.1 22.3v3.2h7.8v-3.2z" />
+  <rect class="bg" width="64" height="64" rx="14" />
+  <path class="fg" d="M9 15 H16 L20.5 33 L25 15 H32 L23.5 49 H17.5 Z" />
+  <path class="fg" d="M47.5 15 H55 L44.5 29.8 L55 49 H47.5 L40.5 35.5 L38 38.5 V28 Z" />
+  <rect class="cursor" x="32" y="15" width="6.5" height="34" />
 </svg>

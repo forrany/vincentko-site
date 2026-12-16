@@ -5,6 +5,7 @@ import mdx from '@astrojs/mdx';
 import preact from '@astrojs/preact';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
+import { resolveGiscusSetup } from './src/lib/giscus';
 import { rehypeDemoteH1, rehypeExternalImageNoReferrer } from './src/lib/markdown';
 
 // https://astro.build/config
@@ -20,7 +21,19 @@ export default defineConfig({
   }),
   integrations: [mdx(), preact(), sitemap()],
   vite: {
-    plugins: [tailwindcss()],
+    plugins: [
+      tailwindcss(),
+      {
+        name: 'require-giscus-build-config',
+        apply: 'build',
+        configResolved({ env }) {
+          const setup = resolveGiscusSetup(env);
+          if (!setup.enabled) {
+            throw new Error(`Missing or invalid Giscus build variables: ${setup.missing.join(', ')}. Set them before building, including for Cloudflare Pages direct uploads.`);
+          }
+        },
+      },
+    ],
   },
   markdown: {
     rehypePlugins: [rehypeExternalImageNoReferrer, rehypeDemoteH1],
