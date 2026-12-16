@@ -12,11 +12,28 @@
   ],
   "d1_databases": [
     {
-      // Local placeholder. Replace with the provisioned D1 IDs before deploying.
       "binding": "COMMENTS_DB",
-      "database_name": "vincentko-site-comments-local",
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      "database_name": "vincentko-site-comments",
+      "database_id": "d52131e7-e373-45ef-88b8-df0f1f822afd",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "env": {
+    "preview": {
+      "kv_namespaces": [
+        {
+          "binding": "MUSINGS_KV",
+          "id": "783dfc652373459e9638c80a25ab88fe"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "COMMENTS_DB",
+          "database_name": "vincentko-site-comments-preview",
+          "database_id": "1d5316be-c6e0-440b-8c5e-e75e502a3976",
+          "migrations_dir": "migrations"
+        }
+      ]
+    }
+  }
 }

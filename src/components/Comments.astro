@@ -2,7 +2,7 @@
 import { SITE } from '../lib/site';
 
 const { slug } = Astro.props as { slug: string };
-const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '';
+const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? '0x4AAAAAAGyVY_3cIz01PqSX';
 ---
 
 <section id="comments" class="comments not-prose" aria-labelledby="comments-title" data-slug={slug} data-site-key={siteKey}>
