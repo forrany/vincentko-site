@@ -1,0 +1,67 @@
+---
+import AdminPanel from '../components/admin/AdminPanel';
+import { adminConfig, adminEnv } from '../lib/admin/config';
+import { csrfToken, readSession } from '../lib/admin/session';
+import '../styles/global.css';
+import '../styles/admin.css';
+
+export const prerender = false;
+
+const config = adminConfig(Astro.request, adminEnv(Astro.locals));
+if (!config) return new Response('管理后台不可用', { status: 403 });
+if (!['GET', 'HEAD'].includes(Astro.request.method)) {
+  return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+}
+
+const login = Astro.url.searchParams.get('login') === '1';
+const auth = await (async () => {
+  try {
+    const session = await readSession(Astro.request, config, Math.floor(Date.now() / 1000));
+    return session ? { login: session.github_login, csrf: await csrfToken(config, session) } : null;
+  } catch {
+    return 'unavailable';
+  }
+})();
+if (auth === 'unavailable') return new Response('管理后台暂时不可用', { status: 503 });
+if (!auth && !login) return Astro.redirect('/admin?login=1', 303);
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>站长后台 · 闻｜言</title>
+    <script>
+      import { hydrate } from 'preact';
+      import { jsx } from 'preact/jsx-runtime';
+      import AdminPanel from '../components/admin/AdminPanel';
+
+      const dark = window.matchMedia('(prefers-color-scheme: dark)');
+      const applyTheme = () => {
+        let theme: string | null = null;
+        try { theme = localStorage.getItem('vk:theme'); } catch {}
+        document.documentElement.classList.toggle('dark', theme === 'dark' || (theme !== 'light' && dark.matches));
+      };
+      dark.addEventListener('change', applyTheme);
+      applyTheme();
+
+      const root = document.getElementById('admin-panel');
+      if (root?.dataset.login && root.dataset.csrf) {
+        hydrate(jsx(AdminPanel, { login: root.dataset.login, csrf: root.dataset.csrf }), root);
+      }
+    </script>
+  </head>
+  <body class="admin-body">
+    {auth ? (
+      <div id="admin-panel" data-login={auth.login} data-csrf={auth.csrf}>
+        <AdminPanel {...auth} />
+      </div>
+    ) : (
+      <main class="admin-login">
+        <h1>站长后台</h1>
+        <a class="admin-action admin-primary" href="/api/admin/auth/github">使用 GitHub 登录</a>
+      </main>
+    )}
+  </body>
+</html>

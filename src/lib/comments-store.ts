@@ -173,6 +173,22 @@ export function createCommentsStore(env?: CommentsEnv) {
       };
     },
 
+    async moderation(state: AcceptedState, article?: string, cursor?: Cursor) {
+      const filter = article ? 'AND article = ?' : '';
+      const page = cursor ? 'AND (created_s, id) > (?, ?)' : '';
+      const { results } = await query(`SELECT * FROM comments WHERE state = ? ${filter} ${page}
+        ORDER BY created_s, id LIMIT ?`, state, ...(article ? [article] : []),
+        ...(cursor ? [cursor.at, cursor.id] : []), ROOT_LIMIT + 1).all<CommentRow>();
+      const rows = results.slice(0, ROOT_LIMIT);
+      return {
+        items: rows.map((row) => ({
+          id: row.id, article: row.article, state, parentId: row.parent_id, nick: row.nick,
+          body: row.body, isOwner: row.is_owner === 1, createdAt: row.created_s * 1000,
+        })),
+        nextCursor: results.length > ROOT_LIMIT ? cursorFor(rows.at(-1)) : null,
+      };
+    },
+
     async approve(id: string) {
       const { results } = await query(`UPDATE comments AS c SET state = 'published'
         WHERE id = ? AND state = 'pending' AND (parent_id IS NULL OR EXISTS (
@@ -197,12 +213,37 @@ export function createCommentsStore(env?: CommentsEnv) {
       return Boolean(tombstone?.results.length || removed?.results.length);
     },
 
+    async moderationReply(id: string, parentId: string, nick: string, body: string, at: number, payloadHash: string) {
+      const prior = await query('SELECT payload_hash FROM admin_reply_requests WHERE id = ?', id)
+        .first<{ payload_hash: string }>();
+      if (prior) return prior.payload_hash === payloadHash ? 'replayed' : 'conflict';
+      const attempt = crypto.randomUUID();
+      const [, inserted, receipt] = await db.batch<{ payload_hash: string }>([
+        query(`INSERT INTO admin_reply_requests (id, payload_hash, attempt_id)
+          SELECT ?, ?, ? WHERE EXISTS (
+            SELECT 1 FROM comments WHERE id = ? AND parent_id IS NULL AND state = 'published'
+          ) AND NOT EXISTS (SELECT 1 FROM comments WHERE id = ?) ON CONFLICT DO NOTHING`,
+          id, payloadHash, attempt, parentId, id),
+        ownerReplyQuery(id, parentId, nick, body, at,
+          'AND EXISTS (SELECT 1 FROM admin_reply_requests WHERE id = ? AND attempt_id = ?)', id, attempt),
+        query('SELECT payload_hash FROM admin_reply_requests WHERE id = ?', id),
+      ]);
+      if (inserted?.results.length) return 'created';
+      const accepted = receipt?.results[0];
+      if (accepted) return accepted.payload_hash === payloadHash ? 'replayed' : 'conflict';
+      return await current(id) ? 'conflict' : 'invalid_parent';
+    },
+
     async ownerReply(parentId: string, nick: string, body: string, at: number) {
-      const { results } = await query(`INSERT INTO comments (id, article, parent_id, nick, body, state, is_owner, created_s)
-        SELECT ?, article, id, ?, ?, 'published', 1, ? FROM comments
-        WHERE id = ? AND parent_id IS NULL AND state = 'published' RETURNING *`,
-        crypto.randomUUID(), nick, body, at, parentId).all<CommentRow>();
+      const { results } = await ownerReplyQuery(crypto.randomUUID(), parentId, nick, body, at).all<CommentRow>();
       return results[0];
     },
   };
+
+  function ownerReplyQuery(id: string, parentId: string, nick: string, body: string, at: number, condition = '', ...values: string[]) {
+    return query(`INSERT INTO comments (id, article, parent_id, nick, body, state, is_owner, created_s)
+        SELECT ?, article, id, ?, ?, 'published', 1, ? FROM comments
+        WHERE id = ? AND parent_id IS NULL AND state = 'published' ${condition} RETURNING *`,
+      id, nick, body, at, parentId, ...values);
+  }
 }

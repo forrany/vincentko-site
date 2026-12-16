@@ -10,6 +10,7 @@ dist/
 
 # environment
 .env*
+.dev.vars*
 
 # scratch / migration workspace
 tmp-halo-export/

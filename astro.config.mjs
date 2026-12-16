@@ -17,8 +17,9 @@ export default defineConfig({
   },
   adapter: cloudflare({
     imageService: 'compile',
+    routes: { extend: { include: [{ pattern: '/admin' }] } },
   }),
-  integrations: [mdx(), preact(), sitemap()],
+  integrations: [mdx(), preact(), sitemap({ filter: (url) => !new URL(url).pathname.startsWith('/admin') })],
   vite: {
     plugins: [tailwindcss()],
   },

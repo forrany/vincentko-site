@@ -109,6 +109,14 @@ function collectIds(html: string): Set<string> {
 }
 
 describe('built site artifacts (dist/)', () => {
+  it('keeps the admin page dynamic and out of the public indexes', () => {
+    expect(existsSync(resolveBuiltHtml('/admin'))).toBe(false);
+    expect(JSON.parse(readFileSync(join(DIST, '_routes.json'), 'utf8')).include).toContain('/admin');
+    for (const file of readdirSync(DIST).filter((name) => /^sitemap.*\.xml$/.test(name) || name === 'search-index.json')) {
+      expect(readFileSync(join(DIST, file), 'utf8')).not.toMatch(/(?:\/admin(?:[/"?<]|$)|\/api\/admin\b)/);
+    }
+  });
+
   it('includes the shared favicons and system theme colors on every HTML page', () => {
     const links = [
       '<link rel="icon" href="/favicon.ico" sizes="32x32">',
