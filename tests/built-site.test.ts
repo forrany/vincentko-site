@@ -116,11 +116,9 @@ describe('built site artifacts (dist/)', () => {
     expect(lines).toContain(`Sitemap: ${SITE}/sitemap-index.xml`);
   });
 
-  it('does not link to the retired Ollama demo in built HTML', () => {
-    for (const file of walkHtmlFiles(DIST)) {
-      const html = readFileSync(file, 'utf8');
-      expect(html, relative(DIST, file)).not.toMatch(/\shref\s*=\s*["'][^"']*ollama\.vincentko\.top/i);
-    }
+  it.each(['/', '/works', workPath('awesome-ollama-server')])('links to the Ollama demo on %s', (route) => {
+    const link = readPage(route).querySelector('a[href="https://ollama.vincentko.top/"]');
+    expect(link?.textContent).toContain('在线体验');
   });
 
   it('keeps the admin page dynamic and out of the public indexes', () => {
