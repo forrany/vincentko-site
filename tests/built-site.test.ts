@@ -109,6 +109,20 @@ function collectIds(html: string): Set<string> {
 }
 
 describe('built site artifacts (dist/)', () => {
+  it('publishes the crawler policy and sitemap URL in robots.txt', () => {
+    const lines = readFileSync(join(DIST, 'robots.txt'), 'utf8').split(/\r?\n/);
+    expect(lines).toContain('User-agent: *');
+    expect(lines).toContain('Allow: /');
+    expect(lines).toContain(`Sitemap: ${SITE}/sitemap-index.xml`);
+  });
+
+  it('does not link to the retired Ollama demo in built HTML', () => {
+    for (const file of walkHtmlFiles(DIST)) {
+      const html = readFileSync(file, 'utf8');
+      expect(html, relative(DIST, file)).not.toMatch(/\shref\s*=\s*["'][^"']*ollama\.vincentko\.top/i);
+    }
+  });
+
   it('keeps the admin page dynamic and out of the public indexes', () => {
     expect(existsSync(resolveBuiltHtml('/admin'))).toBe(false);
     expect(JSON.parse(readFileSync(join(DIST, '_routes.json'), 'utf8')).include).toContain('/admin');

@@ -10,8 +10,6 @@ links:
   - label: GitHub 仓库
     url: https://github.com/forrany/Awesome-Ollama-Server
     primary: true
-  - label: 在线体验
-    url: https://ollama.vincentko.top/
 techStack: [Next.js 14, TypeScript, Tailwind CSS, Ollama, Vercel]
 publishedAt: 2025-02-24
 ---
@@ -24,4 +22,4 @@ publishedAt: 2025-02-24
 - **真实性能对比**：不只看能不能连上，还会实测响应延迟和每秒生成 Token 数（TPS），方便按速度排序挑出能打的节点。
 - **双语响应式界面**：基于 Next.js 14 和 `next-intl` 实现中英文一键切换，手机和桌面都能直接看。
 
-项目开源后在 GitHub 收获了 390+ Star，在线演示站也一直保持运行，方便随时测一测手边的 Ollama 服务。
+项目开源后在 GitHub 收获了 390+ Star。
