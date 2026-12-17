@@ -55,7 +55,7 @@ export async function finishGithub(request: Request, config: AdminConfig, now: n
 
   const response = await github('https://github.com/login/oauth/access_token', {
     method: 'POST',
-    redirect: 'error',
+    redirect: 'manual',
     headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       code, code_verifier: verifier, client_id: config.clientId, client_secret: config.clientSecret,
@@ -68,7 +68,7 @@ export async function finishGithub(request: Request, config: AdminConfig, now: n
     || !Number.isSafeInteger(token.expires_in) || token.expires_in <= 0) return problem('authorization_failed', 403);
 
   const gh = (path: string) => github(`https://api.github.com${path}`, {
-    redirect: 'error',
+    redirect: 'manual',
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token.access_token}`,

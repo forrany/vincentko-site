@@ -16,7 +16,7 @@ export function isPostFile(entry: TreeEntry) {
 export async function githubPosts(repoId: number, token: string, fetcher = fetch) {
   async function github<T>(path: string): Promise<T> {
     const response = await fetcher('https://api.github.com' + path, {
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000),
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vincentko-site-admin' },
     });

@@ -13,9 +13,8 @@ export function adminRoute(method: string, handler: Handler): APIRoute {
     if (context.request.method !== method) return methodNotAllowed(method);
     try {
       return await handler(context, config, nowSeconds());
-    } catch (error) {
-      console.error('admin handler error', error);
-      return Response.json({ error: 'admin_unavailable', detail: String(error).slice(0, 160) }, { status: 503 });
+    } catch {
+      return Response.json({ error: 'admin_unavailable' }, { status: 503 });
     }
   };
 }

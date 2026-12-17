@@ -26,7 +26,7 @@ interface Content {
 export function publicationGit(token: string) {
   async function call(path: string, data?: object) {
     return fetch('https://api.github.com' + repository + path, {
-      method: data ? 'PUT' : 'GET', redirect: 'error', signal: AbortSignal.timeout(data ? 15_000 : 8000),
+      method: data ? 'PUT' : 'GET', redirect: 'manual', signal: AbortSignal.timeout(data ? 15_000 : 8000),
       headers: {
         Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
         'User-Agent': 'vincentko-site-admin', 'X-GitHub-Api-Version': '2022-11-28',
