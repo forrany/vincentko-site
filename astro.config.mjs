@@ -5,6 +5,7 @@ import mdx from '@astrojs/mdx';
 import preact from '@astrojs/preact';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
+import { isTaxonomyPath } from './src/lib/indexing';
 import { rehypeDemoteH1, rehypeExternalImageNoReferrer, rehypeSafeMarkdown } from './src/lib/markdown';
 
 // https://astro.build/config
@@ -19,7 +20,16 @@ export default defineConfig({
     imageService: 'compile',
     routes: { extend: { include: [{ pattern: '/admin' }] } },
   }),
-  integrations: [mdx(), preact(), sitemap({ filter: (url) => !new URL(url).pathname.startsWith('/admin') })],
+  integrations: [
+    mdx(),
+    preact(),
+    sitemap({
+      filter: (url) => {
+        const { pathname } = new URL(url);
+        return !pathname.startsWith('/admin') && !isTaxonomyPath(pathname);
+      },
+    }),
+  ],
   vite: {
     plugins: [tailwindcss()],
   },

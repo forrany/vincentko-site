@@ -10,7 +10,8 @@ import { publishedPosts as posts, sourceWorks as works } from './fixtures/source
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'dist');
 const SITE = 'https://vincentko.top';
-const CORE_PAGES = ['/', '/works', '/posts', '/timeline', '/tags', '/categories', '/musings', '/about'];
+const INDEXABLE_CORE = ['/', '/works', '/posts', '/timeline', '/musings', '/about'];
+const CORE_PAGES = [...INDEXABLE_CORE, '/tags', '/categories'];
 const window = new Window({ url: `${SITE}/works?kind=fde` });
 afterAll(() => window.close());
 
@@ -322,7 +323,28 @@ describe('built site artifacts (dist/)', () => {
       .toEqual(expected.sort((a, b) => a.url.localeCompare(b.url)));
   });
 
-  it('lists exactly the published content and taxonomy URLs across the sitemap shards', () => {
+  it('emits permanent legacy redirects and preserves tag aliases', () => {
+    const rules = readFileSync(join(DIST, '_redirects'), 'utf8').trim().split(/\r?\n/);
+    expect(rules).toEqual(expect.arrayContaining([
+      '/index / 301',
+      '/links /about 301',
+      '/categories/geek /categories 301',
+      '/tags/javascript /tags/JavaScript 301',
+      '/tags/node脚本自启动 /tags/Node-脚本自启动 301',
+    ]));
+  });
+
+  it('keeps taxonomy pages canonical and followable but excludes them from indexing', () => {
+    for (const [section, terms] of Object.entries(taxonomy)) {
+      for (const path of [`/${section}`, ...[...terms.keys()].map((slug) => `/${section}/${slug}`)]) {
+        const page = readPage(path);
+        expect(page.querySelector('meta[name="robots"]')?.getAttribute('content'), path).toBe('noindex, follow');
+        expect(page.querySelector('link[rel="canonical"]')?.getAttribute('href'), path).toBe(new URL(path, SITE).href);
+      }
+    }
+  });
+
+  it('lists exactly the indexable pages across the sitemap shards', () => {
     const index = readFileSync(join(DIST, 'sitemap-index.xml'), 'utf8');
     const shards = xmlText(index, 'loc');
     expect(shards.length).toBeGreaterThan(0);
@@ -332,15 +354,15 @@ describe('built site artifacts (dist/)', () => {
       expect(url.href).toMatch(/^https:\/\/vincentko\.top\/sitemap-\d+\.xml$/);
       return xmlText(readFileSync(join(DIST, url.pathname), 'utf8'), 'loc');
     });
-    for (const path of CORE_PAGES) expect(urls).toContain(new URL(path, SITE).href);
-
-    const contentPaths = [
+    const paths = [
+      ...INDEXABLE_CORE,
       ...posts.map(({ data }) => postPath(data.slug)),
       ...works.map(({ data }) => workPath(data.slug)),
-      ...Object.entries(taxonomy).flatMap(([section, terms]) => [...terms.keys()].map((slug) => `/${section}/${slug}`)),
     ];
-    const contentUrls = urls.filter((url) => /^\/(archives|works|tags|categories)\/.+/.test(new URL(url).pathname));
-    expect(contentUrls.sort()).toEqual(contentPaths.map((path) => new URL(path, SITE).href).sort());
+    expect(urls.sort()).toEqual(paths.map((path) => new URL(path, SITE).href).sort());
+    for (const path of paths) {
+      expect(readPage(path).querySelector('meta[name="robots"][content*="noindex"]'), path).toBeNull();
+    }
   });
 
   it('indexes exactly the published content with current titles, metadata and body text', () => {

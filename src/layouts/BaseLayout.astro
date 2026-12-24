@@ -3,6 +3,7 @@ import '../styles/global.css';
 import Footer from '../components/Footer.astro';
 import Header from '../components/Header.astro';
 import SearchDialog from '../components/SearchDialog';
+import { isTaxonomyPath } from '../lib/indexing';
 import { SITE, buildCanonicalUrl, formatPageTitle } from '../lib/site';
 
 interface Props {
@@ -126,6 +127,7 @@ const ogLocale = lang === 'en' ? 'en_US' : 'zh_CN';
     <meta name="author" content={SITE.author} />
     <meta name="generator" content={Astro.generator} />
     <meta name="format-detection" content="telephone=no" />
+    {isTaxonomyPath(new URL(canonicalUrl).pathname) && <meta name="robots" content="noindex, follow" />}
     <link rel="canonical" href={canonicalUrl} />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
